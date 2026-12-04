@@ -1,0 +1,70 @@
+# Glosario coloquial venezolano de repuestos de camiones
+# Puedes editar este archivo con el Bloc de Notas sin tocar ningún código.
+# Formato: una línea por cada grupo de sinónimos separados por coma (,).
+# Las líneas que empiezan con # son comentarios.
+
+# --- 1. Frenos y Neumática ---
+pulmon, pulmon de freno, camara de freno, camara freno, maxi, maxi brake, bomba de freno, sapo
+rache, rachet, tensor de freno, tensor, ajustador, slack, slack adjuster
+la s, la ese, leva, eje de leva, eje leva, s cam, camshaft
+bandas, banda, zapatas, zapata, balatas, balata, patines, forros, bloques de freno
+tambor, campana, tambor de freno
+galleta, valvula de pie, valvula pie, valvula pedal, e-6, e6, e-7, e7
+sapito, valvula rele, rele, descarga rapida, quick release
+manitas, manitos, manita, acople, acoples, glad hand, glad hands
+secador, secador de aire, purga, ad-9, ad9, desecante
+
+# --- 2. Suspensión, Dirección y Ejes ---
+ballestas, ballesta, hojas de resorte, hoja maestra, muelles, muelle, resorte
+abrazaderas, abrazadera, grampas, grampa, u-bolt, u-bolts, perno en u
+pino maestro, pasador, king pin, perno rey, pivote
+munon, punta de eje, punta eje, mangueta, spindle
+manzana, bocin, maza, cubo de rueda, cubo
+rolinera, rolineras, rodamiento, rodamientos, cojinete, cojinetes, bearing, pista, cono
+estopera, estoperas, reten, retenes, sello, sellos, sello de aceite, sello rueda
+arana, rueda de artilleria, artilleria
+unas, perros, grapas, grapa, clamp
+esparragos, esparrago, birlos, birlo, pernos de rueda, perno rueda
+tensor, barra de torsion, barra tensora, barra reaccion, hueso, torque rod
+trunon, trunnion, eje munon
+bombona, vejiga, bolsa de aire, bolsa aire, pulmon de suspension, resorte neumatico
+
+# --- 3. Transmisión, Embrague y Diferencial ---
+croche, cloche, clutch, embrague
+plato, prensa, prensa de embrague
+collarin, rodamiento desembrague, collarin de croche
+horquilla, palanca desembrague
+freno de caja, clutch brake, freno caja
+caja, transmision, fuller, eaton, maxitorque, spicer
+el mono, mono, selector, valvula de rango, multiplicador
+toma de fuerza, pto
+cardan, barra cardanica, arbol de transmision
+cruceta, crucetas, junta universal, u-joint
+yugo, yoke
+chumacera, chumaceras, soporte central, soporte cardan, soporte de cardan
+troque, diferencial, el coco, coco, cebolla, gurrupio, carrier, eje trasero
+pinon y corona, pinon, corona, grupo conico
+satelites, planetarios, satelite, planetario
+
+# --- 4. Motor y Enfriamiento ---
+empacadura, empacaduras, empaque, empaques, junta, juntas, gasket
+camara, culata, cabezote
+conchas, concha, metales, cojinetes, biela, bancada, axiales
+camisas, camisa, cilindro, cilindros, liner
+bombin, bomba de cebado, cebador, bomba manual, bomba transferencia
+fan cloche, fan clutch, embrague ventilador, fanclutch
+panal, radiador, intercooler, nucleo radiador
+manguera de turbo, codo, acople silicona, manguera silicona
+
+# --- 5. Carrocería, Quinta Rueda y Eléctrico ---
+quinta rueda, la quinta, quijadas, muelas, silla quinta
+patas de apoyo, patas de batea, gatos, tren de aterrizaje
+guardafango, babero, polvera, guardabarros
+coco de luz, mica, pantalla, faro, farol, stop
+guaya, guayas, cable, cables
+pera, bulbo, sensor, valvula de alivio, switch presion, switch temperatura
+cochinito, automatico, solenoide, solenoide arranque, arranque, marcha
+caracol, caracola, carcasa turbo
+cajetin, cajetin de direccion, caja de direccion, caja direccion, sheppard, trw
+estandar, std
+gasoil, diesel, combustible

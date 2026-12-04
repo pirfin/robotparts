@@ -1,0 +1,25 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# RobotParts PC server runtime files
+server/.venv/
+server/firebird/
+server/inventory.db
+server/*.fdb
+server/*.gdk
+server/__pycache__/
+server/cloudflared.exe
+server/firebird25/
