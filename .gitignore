@@ -17,7 +17,6 @@ local.properties
 # RobotParts PC server runtime files
 server/.venv/
 server/firebird/
-server/inventory.db
 server/*.fdb
 server/*.gdk
 server/__pycache__/

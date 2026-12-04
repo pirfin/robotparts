@@ -11,6 +11,12 @@ if not exist "%~dp0server\.venv\Scripts\pythonw.exe" (
         exit /b 1
     )
     "%~dp0server\.venv\Scripts\python.exe" -m pip install -r "%~dp0server\requirements.txt"
+) else (
+    "%~dp0server\.venv\Scripts\python.exe" -c "import pdfplumber, pypdf, xlrd, openpyxl, fastapi" >nul 2>&1
+    if errorlevel 1 (
+        echo Actualizando librerias de RobotParts PC ^(PDF, Word, Excel^)...
+        "%~dp0server\.venv\Scripts\python.exe" -m pip install -r "%~dp0server\requirements.txt"
+    )
 )
 
 start "" "%~dp0server\.venv\Scripts\pythonw.exe" "%~dp0server\pc_app.py"
