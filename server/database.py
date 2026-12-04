@@ -347,7 +347,17 @@ def count_parts() -> int:
 
 def list_parts() -> list[dict[str, Any]]:
     with _get_connection() as conn:
-        rows = conn.execute("SELECT * FROM parts ORDER BY category, name").fetchall()
+        rows = conn.execute(
+            """
+            SELECT * FROM parts
+            ORDER BY
+                CASE WHEN TRIM(counted_at) != '' OR stock > 0 THEN 0 ELSE 1 END,
+                counted_at DESC,
+                stock DESC,
+                category,
+                name
+            """
+        ).fetchall()
         return [_row_to_dict(r) for r in rows]
 
 
