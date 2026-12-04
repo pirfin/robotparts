@@ -1,10 +1,11 @@
-Coloca aquí las listas de precios o catálogos de tus proveedores en cualquier formato de texto
-(.txt, .csv, .tsv, .md, .json, .xml, .log, listas pegadas de WhatsApp, archivos sin extensión, etc.)
-o en Excel (.xlsx). También puedes organizar archivos en subcarpetas.
+Coloca aquí las listas de precios o catálogos de tus proveedores en cualquier formato que contenga texto:
+• Documentos: PDF (.pdf), Word (.docx, .doc), WordPad (.rtf), LibreOffice (.odt, .ods), HTML (.html)
+• Hojas de cálculo: Excel (.xlsx, .xlsm, .xls), CSV (.csv), TSV (.tsv)
+• Texto plano: Bloc de notas (.txt), Markdown (.md), JSON (.json), XML (.xml), notas de WhatsApp, archivos sin extensión, etc.
+También puedes organizar archivos en subcarpetas.
 
 • El nombre del archivo se usa automáticamente como nombre del proveedor
-  (por ejemplo: "Distribuidora_Mack_Valencia.txt" -> Proveedor: "Distribuidora Mack Valencia").
+  (por ejemplo: "Distribuidora_Mack_Valencia.pdf" -> Proveedor: "Distribuidora Mack Valencia").
 • Si es tabla, reconoce automáticamente Código/SKU, Nombre/Descripción, Marca, Precio y Existencia.
 • Si es texto libre (una pieza por línea, con o sin precio/código), lo lee e indexa automáticamente.
-• Cuando un cliente pregunte por una pieza que esté agotada (stock 0) o que no exista en tu Valery,
-  la IA revisará automáticamente estas listas para decirte a qué proveedor pedírsela por encargo.
+• Cuando busques una pieza en el chat, las coincidencias de proveedores también aparecerán en tarjetas.

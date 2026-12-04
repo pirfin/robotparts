@@ -488,7 +488,7 @@ class RobotPartsPCApp:
 
         hint = tk.Label(
             parent,
-            text="Suelta listas en cualquier formato de texto (.txt, .csv, .tsv, .md, .json, .xml, notas de WhatsApp, etc.) o Excel (.xlsx) en 'datos/proveedores' y pulsa Recargar listas.",
+            text="Suelta listas en cualquier formato con texto (PDF, Word .docx/.doc, Excel .xlsx/.xls, Bloc de notas .txt, .rtf, .odt, .csv, .md, .json, HTML, WhatsApp) en 'datos/proveedores' y pulsa Recargar listas.",
             font=("Segoe UI", 9),
             fg="#475569",
             bg="#F4F6FA",
@@ -763,23 +763,112 @@ class RobotPartsPCApp:
         self.chat_text.see(tk.END)
         self.chat_text.configure(state=tk.DISABLED)
 
+    def _create_chat_part_card(self, p: dict) -> tk.Frame:
+        is_sup = bool(p.get("is_supplier"))
+        accent = "#7C3AED" if is_sup else "#1565C0"
+        bg_card = "#F5F3FF" if is_sup else "#F8FAFC"
+        border_col = "#DDD6FE" if is_sup else "#CBD5E1"
+
+        outer = tk.Frame(
+            self.chat_text,
+            bg=bg_card,
+            highlightbackground=border_col,
+            highlightthickness=1,
+            width=660,
+        )
+        bar = tk.Frame(outer, bg=accent, width=5)
+        bar.pack(side=tk.LEFT, fill=tk.Y)
+
+        body = tk.Frame(outer, bg=bg_card, padx=10, pady=7)
+        body.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        top_row = tk.Frame(body, bg=bg_card)
+        top_row.pack(fill=tk.X)
+
+        tk.Label(
+            top_row,
+            text=p.get("name", ""),
+            font=("Segoe UI", 10, "bold"),
+            fg="#0F172A",
+            bg=bg_card,
+            anchor="w",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        price = float(p.get("price") or 0.0)
+        price_txt = f"${price:.2f}" if price > 0 else "Consultar"
+        tk.Label(
+            top_row,
+            text=price_txt,
+            font=("Segoe UI", 10, "bold"),
+            fg=accent,
+            bg=bg_card,
+            padx=6,
+        ).pack(side=tk.RIGHT)
+
+        mid_row = tk.Frame(body, bg=bg_card)
+        mid_row.pack(fill=tk.X, pady=(2, 2))
+
+        if is_sup:
+            sup_name = p.get("supplier_name") or p.get("brand") or "Proveedor"
+            exist = (p.get("supplier_exist") or "").strip()
+            badge_txt = f"PROVEEDOR · {sup_name}" + (f" · Disp: {exist}" if exist else " · Por encargo")
+            badge_bg, badge_fg = "#EDE9FE", "#6D28D9"
+        else:
+            in_stock = int(p.get("stock") or 0) > 0
+            badge_txt = f"En stock: {p['stock']}" if in_stock else "AGOTADO"
+            badge_bg = "#DCFCE7" if in_stock else "#FEE2E2"
+            badge_fg = "#15803D" if in_stock else "#B91C1C"
+
+        tk.Label(
+            mid_row,
+            text=badge_txt,
+            font=("Segoe UI", 8, "bold"),
+            fg=badge_fg,
+            bg=badge_bg,
+            padx=6,
+            pady=2,
+        ).pack(side=tk.LEFT)
+
+        sub_parts = []
+        if is_sup:
+            if p.get("sku") and p.get("sku") != "PROVEEDOR":
+                sub_parts.append(f"Cód: {p['sku']}")
+            if p.get("brand") and p.get("brand") != p.get("supplier_name"):
+                sub_parts.append(f"Marca: {p['brand']}")
+            if p.get("contact"):
+                sub_parts.append(f"Tel: {p['contact']}")
+        else:
+            sub_parts.append(f"Código Valery: {p.get('sku', '')}")
+            if p.get("brand"):
+                sub_parts.append(f"Marca: {p['brand']}")
+            if p.get("shelf") or p.get("shelf_code"):
+                sh = f"Estantería {p.get('shelf') or '?'}"
+                if p.get("shelf_code"):
+                    sh += f" ({p['shelf_code']})"
+                sub_parts.append(sh)
+
+        if sub_parts:
+            tk.Label(
+                mid_row,
+                text="  ·  " + " | ".join(sub_parts),
+                font=("Segoe UI", 9),
+                fg="#475569",
+                bg=bg_card,
+                anchor="w",
+            ).pack(side=tk.LEFT, padx=(4, 0))
+
+        return outer
+
     def _append_bot_message(self, text: str, parts: list[dict] | None = None) -> None:
         self.chat_text.configure(state=tk.NORMAL)
         self.chat_text.insert(tk.END, "Empleado IA: ", "bot_label")
         self.chat_text.insert(tk.END, f"{text}\n")
         if parts:
             for p in parts:
-                stock_lbl = f"En stock: {p['stock']}" if p["stock"] > 0 else "AGOTADO"
-                shelf_txt = ""
-                if p.get("shelf") or p.get("shelf_code"):
-                    shelf_txt = f" | Estantería {p.get('shelf') or '?'}"
-                    if p.get("shelf_code"):
-                        shelf_txt += f" (código estante {p['shelf_code']})"
-                self.chat_text.insert(
-                    tk.END,
-                    f"  • {p['name']} ({p['brand']}) — ${p['price']:.2f} | {stock_lbl} | Código Valery: {p['sku']}{shelf_txt}\n",
-                    "part_info",
-                )
+                card = self._create_chat_part_card(p)
+                self.chat_text.insert(tk.END, "  ")
+                self.chat_text.window_create(tk.END, window=card, pady=3)
+                self.chat_text.insert(tk.END, "\n")
         self.chat_text.insert(tk.END, "\n")
         self.chat_text.see(tk.END)
         self.chat_text.configure(state=tk.DISABLED)

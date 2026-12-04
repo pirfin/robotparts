@@ -14,6 +14,7 @@ from typing import Any
 
 import database
 import slang_glossary
+import text_extractor
 
 warnings.filterwarnings("ignore", category=UserWarning, module="openpyxl")
 
@@ -23,14 +24,7 @@ SUPPLIERS_DIR = PROJECT_ROOT / "datos" / "proveedores"
 _sync_lock = threading.Lock()
 _cache_rows: list[dict[str, Any]] | None = None
 EXCEL_PARSER_VERSION = "p3"
-TEXT_PARSER_VERSION = "t1"
-
-_BINARY_EXTS = {
-    ".xls", ".xlsm", ".xlsb", ".pdf", ".doc", ".docx",
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico",
-    ".zip", ".rar", ".7z", ".exe", ".dll", ".db", ".sqlite",
-    ".gdk", ".gbk", ".fdb", ".apk", ".pyc",
-}
+TEXT_PARSER_VERSION = "t2"
 
 CODE_HINTS = (
     "codigo", "cod", "sku", "req", "sap", "referencia", "ref", "codigomaterial",
@@ -264,30 +258,32 @@ def _read_excel_items(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
     return items, skipped
 
 
-def _decode_text(raw: bytes) -> str:
-    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
-        try:
-            return raw.decode(enc)
-        except UnicodeDecodeError:
+def _read_xls_items(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    import xlrd
+
+    items: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    wb = xlrd.open_workbook(str(path))
+    for sheet in wb.sheets():
+        all_rows = [sheet.row_values(r) for r in range(sheet.nrows)]
+        found = _find_header(all_rows)
+        if found is None:
+            skipped.append(sheet.name.strip())
             continue
-    return raw.decode("latin-1", errors="ignore")
+        h_idx, forced = found
+        header = [_cell_text(c) for c in all_rows[h_idx]]
+        supplier = re.sub(r"\s+", " ", sheet.name).strip().title()
+        contact = _find_contact(all_rows[:h_idx + 1])
+        items.extend(_map_rows(header, all_rows[h_idx + 1:], supplier, contact, path.name, forced))
+    return items, skipped
+
+
+def _decode_text(raw: bytes) -> str:
+    return text_extractor.decode_bytes(raw)
 
 
 def _is_text_file(path: Path) -> bool:
-    if not path.is_file():
-        return False
-    if path.name.upper() == "LEEME.TXT" or path.name.startswith(("~$", ".")):
-        return False
-    if path.suffix.lower() in _BINARY_EXTS or path.suffix.lower() == ".xlsx":
-        return False
-    try:
-        sample = path.read_bytes()[:8192]
-    except OSError:
-        return False
-    if not sample or b"\x00" in sample:
-        return False
-    printable = sum(1 for b in sample if b in (9, 10, 13) or 32 <= b <= 126 or b >= 128)
-    return (printable / len(sample)) >= 0.85
+    return text_extractor.is_readable_text_or_document(path, include_excel=False)
 
 
 def _supplier_label_from_path(path: Path) -> str:
@@ -536,8 +532,12 @@ def _parse_freeform_text(
 
 
 def _read_text_items(path: Path, source_file: str) -> tuple[list[dict[str, Any]], list[str]]:
-    """Reads ANY plain-text file format: JSON, JSONL, XML, CSV/TSV/PSV (with or without headers), or free-form text."""
-    text = _decode_text(path.read_bytes())
+    """
+    Reads ANY document or plain-text file format:
+    PDF, Word (.docx/.doc), RTF, ODT/ODS, PPTX, HTML, JSON, JSONL, XML,
+    CSV/TSV/PSV (with or without headers), or free-form text (Notepad, WhatsApp, etc.).
+    """
+    text = text_extractor.extract_text_from_file(path)
     stripped = text.strip()
     if not stripped:
         return [], [source_file]
@@ -600,10 +600,7 @@ def sync_suppliers_folder() -> dict[str, Any]:
     with _sync_lock:
         files = sorted(
             p for p in SUPPLIERS_DIR.rglob("*")
-            if p.is_file()
-            and p.name.upper() != "LEEME.TXT"
-            and not p.name.startswith(("~$", "."))
-            and (p.suffix.lower() == ".xlsx" or _is_text_file(p))
+            if text_extractor.is_readable_text_or_document(p, include_excel=True)
         )
         errors: list[str] = []
         skipped_sheets: list[str] = []
@@ -621,13 +618,18 @@ def sync_suppliers_folder() -> dict[str, Any]:
             for fpath in files:
                 rel_name = rel_map[fpath]
                 st = fpath.stat()
-                ver = EXCEL_PARSER_VERSION if fpath.suffix.lower() == ".xlsx" else TEXT_PARSER_VERSION
+                ext = fpath.suffix.lower()
+                ver = EXCEL_PARSER_VERSION if ext in text_extractor.EXCEL_EXTS else TEXT_PARSER_VERSION
                 sig = f"{ver}-{int(st.st_mtime)}-{st.st_size}"
                 if known.get(rel_name) == sig:
                     continue
                 try:
-                    if fpath.suffix.lower() == ".xlsx":
+                    if ext in (".xlsx", ".xlsm"):
                         items, skipped = _read_excel_items(fpath)
+                        for it in items:
+                            it["source_file"] = rel_name
+                    elif ext == ".xls":
+                        items, skipped = _read_xls_items(fpath)
                         for it in items:
                             it["source_file"] = rel_name
                     else:

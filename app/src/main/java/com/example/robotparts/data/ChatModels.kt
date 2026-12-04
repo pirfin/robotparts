@@ -17,6 +17,10 @@ data class PartItem(
     val shelfCode: String = "",
     val shelfName: String = "",
     val countedAt: String = "",
+    val isSupplier: Boolean = false,
+    val supplierName: String = "",
+    val contact: String = "",
+    val supplierExist: String = "",
 )
 
 data class ChatMessage(

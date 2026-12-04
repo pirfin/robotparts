@@ -442,10 +442,23 @@ private fun ChatMessageItem(message: ChatMessage) {
 
 @Composable
 private fun PartCard(part: PartItem) {
+    val isSup = part.isSupplier
     val inStock = part.stock > 0
-    val stockBg = if (inStock) StockGreenContainer else StockRedContainer
-    val stockFg = if (inStock) StockGreen else StockRed
-    val priceFormatted = String.format(Locale.US, "$%.2f", part.price)
+    val stockBg = when {
+        isSup -> MaterialTheme.colorScheme.secondaryContainer
+        inStock -> StockGreenContainer
+        else -> StockRedContainer
+    }
+    val stockFg = when {
+        isSup -> MaterialTheme.colorScheme.onSecondaryContainer
+        inStock -> StockGreen
+        else -> StockRed
+    }
+    val priceFormatted = if (part.price > 0.0) {
+        String.format(Locale.US, "$%.2f", part.price)
+    } else {
+        "Consultar"
+    }
 
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -467,9 +480,14 @@ private fun PartCard(part: PartItem) {
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "${part.brand} · ${part.category}",
+                        text = if (isSup) {
+                            val sup = part.supplierName.ifBlank { part.brand }
+                            "Proveedor: $sup" + if (part.brand.isNotBlank() && part.brand != sup) " · ${part.brand}" else ""
+                        } else {
+                            "${part.brand} · ${part.category}"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (isSup) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
@@ -493,14 +511,26 @@ private fun PartCard(part: PartItem) {
                     shape = RoundedCornerShape(8.dp),
                 ) {
                     Text(
-                        text = if (inStock) "En stock: ${part.stock}" else "Agotado",
+                        text = when {
+                            isSup && part.supplierExist.isNotBlank() -> "Por encargo · Disp: ${part.supplierExist}"
+                            isSup -> "Proveedor · Por encargo"
+                            inStock -> "En stock: ${part.stock}"
+                            else -> "Agotado"
+                        },
                         color = stockFg,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
-                if (part.shelf.isNotBlank() || part.shelfCode.isNotBlank()) {
+                if (isSup && part.contact.isNotBlank()) {
+                    Text(
+                        text = "Tel: ${part.contact}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (part.shelf.isNotBlank() || part.shelfCode.isNotBlank()) {
                     Text(
                         text = buildString {
                             append(if (part.shelf.isNotBlank()) "Estantería ${part.shelf}" else "Estantería por asignar")
@@ -522,12 +552,16 @@ private fun PartCard(part: PartItem) {
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "Código Valery: ${part.sku}" + if (part.oemRef.isNotBlank()) " · Ref: ${part.oemRef}" else "",
+                text = if (isSup) {
+                    if (part.sku.isNotBlank() && part.sku != "PROVEEDOR") "Código proveedor: ${part.sku}" else part.description
+                } else {
+                    "Código Valery: ${part.sku}" + if (part.oemRef.isNotBlank()) " · Ref: ${part.oemRef}" else ""
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (part.compatibleModels.isNotBlank()) {
+            if (!isSup && part.compatibleModels.isNotBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "Aplica a: ${part.compatibleModels}",

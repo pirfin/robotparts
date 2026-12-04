@@ -4,15 +4,10 @@ import re
 import unicodedata
 from pathlib import Path
 
+import text_extractor
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 GLOSSARY_DIR = PROJECT_ROOT / "datos" / "glosario"
-
-_BINARY_EXTS = {
-    ".xlsx", ".xls", ".xlsm", ".xlsb", ".pdf", ".doc", ".docx",
-    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico",
-    ".zip", ".rar", ".7z", ".exe", ".dll", ".db", ".sqlite",
-    ".gdk", ".gbk", ".fdb", ".apk", ".pyc",
-}
 
 _cached_sig: tuple[tuple[str, float, int], ...] = ()
 _cached_groups: list[tuple[str, ...]] = []
@@ -24,37 +19,13 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9\s\-]", " ", without).strip()
 
 
-def _is_plain_text_file(path: Path) -> bool:
-    if not path.is_file():
-        return False
-    name_up = path.name.upper()
-    if name_up == "LEEME.TXT" or path.name.startswith(("~$", ".")):
-        return False
-    if path.suffix.lower() in _BINARY_EXTS:
-        return False
-    try:
-        sample = path.read_bytes()[:8192]
-    except OSError:
-        return False
-    if not sample or b"\x00" in sample:
-        return False
-    printable = sum(1 for b in sample if b in (9, 10, 13) or 32 <= b <= 126 or b >= 128)
-    return (printable / len(sample)) >= 0.85
-
-
-def _decode_text(raw: bytes) -> str:
-    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
-        try:
-            return raw.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("latin-1", errors="ignore")
-
-
 def _load_groups_from_folder() -> list[tuple[str, ...]]:
     global _cached_sig, _cached_groups
     GLOSSARY_DIR.mkdir(parents=True, exist_ok=True)
-    text_files = sorted(p for p in GLOSSARY_DIR.rglob("*") if _is_plain_text_file(p))
+    text_files = sorted(
+        p for p in GLOSSARY_DIR.rglob("*")
+        if text_extractor.is_readable_text_or_document(p, include_excel=False)
+    )
     sig = tuple((str(p), p.stat().st_mtime, p.stat().st_size) for p in text_files)
     if sig == _cached_sig and _cached_groups:
         return _cached_groups
@@ -62,7 +33,7 @@ def _load_groups_from_folder() -> list[tuple[str, ...]]:
     groups: list[tuple[str, ...]] = []
     for path in text_files:
         try:
-            content = _decode_text(path.read_bytes())
+            content = text_extractor.extract_text_from_file(path)
         except Exception:
             continue
         for raw_line in content.splitlines():

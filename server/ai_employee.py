@@ -266,6 +266,35 @@ def _shelf_text(p: dict[str, Any]) -> str:
     return txt
 
 
+def _supplier_to_part_card(s: dict[str, Any]) -> dict[str, Any]:
+    """Converts a supplier catalog item into the same card structure used by inventory parts."""
+    exist_raw = str(s.get("exist") or "").strip()
+    stock_val = int(exist_raw) if exist_raw.isdigit() else 1
+    sup_name = (s.get("supplier_name") or "Proveedor").strip()
+    contact = (s.get("contact") or "").strip()
+    loc = f"Proveedor: {sup_name}" + (f" · Tel: {contact}" if contact else "")
+    return {
+        "sku": (s.get("code") or "PROVEEDOR").strip(),
+        "oem_ref": "",
+        "name": s["name"],
+        "category": f"Por encargo · {sup_name}",
+        "brand": (s.get("brand") or sup_name).strip(),
+        "compatible_models": f"Proveedor: {sup_name}" + (f" · Tel: {contact}" if contact else ""),
+        "price": float(s.get("price") or 0.0),
+        "stock": stock_val,
+        "location": loc,
+        "description": f"Lista: {s.get('source_file', '')}".strip(),
+        "shelf": "",
+        "shelf_code": "",
+        "shelf_name": "",
+        "counted_at": "",
+        "is_supplier": True,
+        "supplier_name": sup_name,
+        "contact": contact,
+        "supplier_exist": exist_raw,
+    }
+
+
 def _format_supplier_options(sup_items: list[dict[str, Any]]) -> str:
     if not sup_items:
         return ""
@@ -279,27 +308,33 @@ def _format_supplier_options(sup_items: list[dict[str, Any]]) -> str:
     return " Por encargo la puedes conseguir con: " + "; ".join(bits) + "."
 
 
-def _build_valery_exact_reply(parts: list[dict[str, Any]], user_message: str = "") -> str:
-    """Builds a 100% accurate, zero-hallucination Spanish reply directly from Valery data + suppliers."""
+def _build_valery_exact_reply(
+    parts: list[dict[str, Any]],
+    user_message: str = "",
+) -> tuple[str, list[dict[str, Any]]]:
+    """Builds a 100% accurate, zero-hallucination Spanish reply + combined Valery & supplier cards."""
     if not parts:
         sup_matches = suppliers.search_suppliers(user_message, limit=3) if user_message else []
         if sup_matches:
+            sup_cards = [_supplier_to_part_card(s) for s in sup_matches]
             return (
                 "No tenemos esa pieza en nuestro inventario de Valery, pero sí aparece en listas de proveedores."
-                + _format_supplier_options(sup_matches)
+                + _format_supplier_options(sup_matches),
+                sup_cards,
             )
         return (
             "No encontré esa pieza en el inventario de Valery ni en las listas de proveedores. "
             "Indícame el nombre exacto del repuesto, código o camión/sistema "
-            "(por ejemplo Mack, Iveco, Caja Fuller, frenos de aire o filtros de gasoil) para buscarlo."
+            "(por ejemplo Mack, Iveco, Caja Fuller, frenos de aire o filtros de gasoil) para buscarlo.",
+            [],
         )
 
     all_out_of_stock = all(p.get("stock", 0) <= 0 for p in parts[:3])
-    sup_suffix = ""
-    if all_out_of_stock and user_message:
-        sup_matches = suppliers.search_suppliers(user_message, limit=2)
-        if sup_matches:
-            sup_suffix = _format_supplier_options(sup_matches)
+    sup_limit = 3 if all_out_of_stock else 2
+    sup_matches = suppliers.search_suppliers(user_message, limit=sup_limit) if user_message else []
+    sup_cards = [_supplier_to_part_card(s) for s in sup_matches]
+    sup_suffix = _format_supplier_options(sup_matches) if (all_out_of_stock and sup_matches) else ""
+    combined_cards = list(parts) + sup_cards
 
     if len(parts) == 1:
         p = parts[0]
@@ -310,7 +345,8 @@ def _build_valery_exact_reply(parts: list[dict[str, Any]], user_message: str = "
         extra = f" ({p['description']})" if p.get("description") else ""
         return (
             f"Sí, tenemos {p['name']} (código Valery {p['sku']}{alt_txt}, departamento {p['category']}). "
-            f"Su precio es ${p['price']:.2f}{extra} y {stock_txt}.{loc_txt}{sup_suffix}"
+            f"Su precio es ${p['price']:.2f}{extra} y {stock_txt}.{loc_txt}{sup_suffix}",
+            combined_cards,
         )
 
     lines = [f"Encontré {len(parts)} opciones en el inventario:"]
@@ -322,7 +358,7 @@ def _build_valery_exact_reply(parts: list[dict[str, Any]], user_message: str = "
         lines.append(
             f"{p['name']} (código Valery {p['sku']}{alt_part}) a ${p['price']:.2f}, {stock_txt}{shelf_part}."
         )
-    return " ".join(lines) + sup_suffix
+    return " ".join(lines) + sup_suffix, combined_cards
 
 
 async def generate_employee_reply(
@@ -337,14 +373,15 @@ async def generate_employee_reply(
         reply_text, cmd_parts = command_result
         return reply_text, "training", cmd_parts
 
-    # 2. If real Valery parts matched, answer with 100% exact Valery prices/stock (plus suppliers if out of stock)
+    # 2. If real Valery parts matched, answer with 100% exact Valery prices/stock + supplier cards
     if matched_parts:
-        reply = _build_valery_exact_reply(matched_parts, user_message=user_message)
-        return reply, "valery", matched_parts
+        reply, cards = _build_valery_exact_reply(matched_parts, user_message=user_message)
+        return reply, "valery", cards
 
     # 3. If nothing matched and it's a part lookup (not a greeting/store rule question), check suppliers too
     if not _is_greeting_or_store_question(user_message):
-        return _build_valery_exact_reply([], user_message=user_message), "valery", []
+        reply, cards = _build_valery_exact_reply([], user_message=user_message)
+        return reply, "valery", cards
 
     # 4. Greetings & store policy questions -> Ollama using [MEMORIA DE LA TIENDA]
     history = _sessions[session_id]

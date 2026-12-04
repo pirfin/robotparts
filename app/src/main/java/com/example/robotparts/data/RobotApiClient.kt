@@ -241,6 +241,10 @@ class RobotApiClient {
                     shelfCode = obj.optString("shelf_code"),
                     shelfName = obj.optString("shelf_name"),
                     countedAt = obj.optString("counted_at"),
+                    isSupplier = obj.optBoolean("is_supplier", false),
+                    supplierName = obj.optString("supplier_name"),
+                    contact = obj.optString("contact"),
+                    supplierExist = obj.optString("supplier_exist"),
                 )
             )
         }
