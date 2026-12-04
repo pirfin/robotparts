@@ -74,12 +74,27 @@ def _extract_pdf(path: Path) -> str:
         from pypdf import PdfReader
 
         reader = PdfReader(str(path))
+        if reader.is_encrypted:
+            try:
+                reader.decrypt("")
+            except Exception:
+                pass
         pages = []
         for page in reader.pages:
-            txt = page.extract_text() or ""
+            txt = ""
+            try:
+                txt = page.extract_text(extraction_mode="layout") or ""
+            except Exception:
+                txt = ""
+            if not txt.strip():
+                try:
+                    txt = page.extract_text() or ""
+                except Exception:
+                    txt = ""
             if txt.strip():
                 pages.append(txt)
-        return "\n".join(pages)
+        if pages:
+            return "\n".join(pages)
     except Exception:
         pass
 

@@ -23,8 +23,9 @@ SUPPLIERS_DIR = PROJECT_ROOT / "datos" / "proveedores"
 
 _sync_lock = threading.Lock()
 _cache_rows: list[dict[str, Any]] | None = None
+_last_folder_sig: tuple[tuple[str, int, int], ...] | None = None
 EXCEL_PARSER_VERSION = "p3"
-TEXT_PARSER_VERSION = "t2"
+TEXT_PARSER_VERSION = "t3"
 
 CODE_HINTS = (
     "codigo", "cod", "sku", "req", "sap", "referencia", "ref", "codigomaterial",
@@ -382,6 +383,7 @@ _PRICE_PATTERNS = (
     re.compile(r"(?:precio|pvp|valor|costo|contado)\s*[:=]?\s*(?:us\$|\$|usd|ref\.?)?\s*(\d{1,6}(?:[.,]\d{1,2})?)", re.IGNORECASE),
     re.compile(r"(?:us\$|\$|usd|ref\.?)\s*(\d{1,6}(?:[.,]\d{1,2})?)", re.IGNORECASE),
     re.compile(r"(?<![a-z0-9])(\d{1,6}(?:[.,]\d{1,2})?)\s*(?:\$|usd|us\$|ref\.?)(?![a-z0-9])", re.IGNORECASE),
+    re.compile(r"\s(\d{1,5}[.,]\d{2})\s*$"),
 )
 _EXIST_PATTERN = re.compile(
     r"(?:stock|disp(?:onible)?|exist(?:encia)?|cant(?:idad)?)\s*[:=]?\s*(\d{1,5})",
@@ -584,20 +586,56 @@ def _read_text_items(path: Path, source_file: str) -> tuple[list[dict[str, Any]]
         if items:
             return items, []
 
+    # 3b. Multi-space aligned columns (very common in PDF layout tables and fixed-width .txt)
+    ws_rows = [re.split(r"\s{2,}", ln.strip()) for ln in raw_lines]
+    if sum(1 for r in ws_rows[:25] if len(r) >= 2) >= max(2, int(min(len(ws_rows), 25) * 0.5)):
+        found = _find_header(ws_rows)
+        if found is not None:
+            h_idx, forced = found
+            hdr_contact = _find_contact(ws_rows[:h_idx + 1]) or contact
+            items = _map_rows([c.strip() for c in ws_rows[h_idx]], ws_rows[h_idx + 1:], supplier, hdr_contact, source_file, forced)
+            if items:
+                return items, []
+        items = _parse_headerless_delimited(ws_rows, supplier, contact, source_file)
+        if items:
+            return items, []
+
     # 4. Free-form plain text (any format: WhatsApp lists, notes, markdown, raw lines)
     items = _parse_freeform_text(raw_lines, supplier, contact, source_file)
     return (items, []) if items else ([], [source_file])
 
 
+def _folder_signature() -> tuple[tuple[str, int, int], ...]:
+    SUPPLIERS_DIR.mkdir(parents=True, exist_ok=True)
+    sig: list[tuple[str, int, int]] = []
+    for p in sorted(SUPPLIERS_DIR.rglob("*")):
+        if not p.is_file() or p.name.upper() == "LEEME.TXT" or p.name.startswith(("~$", ".")):
+            continue
+        try:
+            st = p.stat()
+            sig.append((p.relative_to(SUPPLIERS_DIR).as_posix(), int(st.st_mtime), st.st_size))
+        except OSError:
+            continue
+    return tuple(sig)
+
+
+def _ensure_synced() -> None:
+    global _last_folder_sig
+    sig = _folder_signature()
+    if sig != _last_folder_sig:
+        sync_suppliers_folder()
+
+
 def sync_suppliers_folder() -> dict[str, Any]:
     """
-    Scans datos/proveedores/ recursively for Excel (.xlsx) and ANY plain-text file
-    (.txt, .csv, .tsv, .md, .json, .xml, .log, headerless lists, WhatsApp notes, etc.).
+    Scans datos/proveedores/ recursively for Excel (.xlsx/.xls) and ANY document/plain-text file
+    (.pdf, .docx, .doc, .rtf, .odt, .html, .txt, .csv, .tsv, .md, .json, .xml, WhatsApp notes, etc.).
     Only re-reads files that are new or changed.
     """
-    global _cache_rows
+    global _cache_rows, _last_folder_sig
     init_suppliers_table()
     with _sync_lock:
+        current_sig = _folder_signature()
         files = sorted(
             p for p in SUPPLIERS_DIR.rglob("*")
             if text_extractor.is_readable_text_or_document(p, include_excel=True)
@@ -663,6 +701,7 @@ def sync_suppliers_folder() -> dict[str, Any]:
             )
 
         _cache_rows = None
+        _last_folder_sig = current_sig
 
     return {
         "files_loaded": len(files),
@@ -686,6 +725,7 @@ def _safe_sync() -> None:
 
 
 def list_supplier_items(limit: int = 300) -> list[dict[str, Any]]:
+    _ensure_synced()
     init_suppliers_table()
     with sqlite3.connect(database.DB_PATH) as conn:
         conn.row_factory = sqlite3.Row
@@ -736,6 +776,7 @@ def _phrase_in_text(phrase: str, padded_text: str, words: set[str]) -> bool:
 
 def _load_cache() -> list[dict[str, Any]]:
     global _cache_rows
+    _ensure_synced()
     if _cache_rows is not None:
         return _cache_rows
     init_suppliers_table()
