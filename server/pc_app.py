@@ -92,10 +92,10 @@ class RobotPartsPCApp:
         self.refresh_knowledge()
         self._sync_folders_silent()
         self._append_bot_message(
-            "¡Hola! Soy tu asistente de RobotParts Pesados. Puedes preguntarme por piezas o entrenarme aquí mismo:\n"
-            "• 'Recuerda que abrimos de lunes a sábado de 8am a 6pm'\n"
-            "• 'Agrega pieza: Turbo Holset HX40, marca Holset, para Cummins ISM, precio $650, stock 3'\n"
-            "• 'Cambia el precio de FLT-CUM-FS19765 a $42'"
+            "¡Hola! Soy tu compañero de mostrador en RobotParts Pesados. Podemos conversar sobre clientes, proveedores o cualquier detalle del inventario:\n"
+            "• 'Un cliente me pide una estopera de cigüeñal para Iveco Tector, ¿qué le ofrezco?'\n"
+            "• '¿Qué piezas tenemos contadas en el almacén?' o '¿Cuál proveedor tiene mejor precio para filtro de aceite Mack?'\n"
+            "• 'Recuerda que abrimos de lunes a sábado de 8am a 6pm' / 'Cambia el precio de 4890832 a $25'"
         )
         self.root.after(1200, self._poll_status)
 

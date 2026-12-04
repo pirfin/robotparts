@@ -21,12 +21,23 @@ def _invalidate_parts_cache() -> None:
 STOP_WORDS = {
     "hola", "buenas", "buenos", "dias", "tardes", "noches", "gracias", "por", "favor",
     "tienen", "tienes", "tiene", "hay", "busco", "necesito", "quiero", "quisiera",
-    "cuanto", "cuesta", "vale", "precio", "precios", "stock", "disponible", "disponibles",
-    "para", "con", "sin", "del", "las", "los", "una", "uno", "unos", "unas", "que",
-    "como", "donde", "esta", "estan", "ese", "esa", "esto", "este", "mi", "tu", "su",
-    "camion", "camiones", "vehiculo", "vehiculos", "pesado", "pesados", "pieza", "piezas",
-    "repuesto", "repuestos", "parte", "partes", "venden", "manejan", "tengo", "puedes",
-    "decirme", "darme", "ver", "sobre", "algun", "alguna", "algo",
+    "cuanto", "cuantos", "cuantas", "cuesta", "vale", "precio", "precios", "stock",
+    "disponible", "disponibles", "para", "con", "sin", "del", "las", "los", "una",
+    "uno", "unos", "unas", "que", "como", "donde", "esta", "estan", "ese", "esa",
+    "esto", "este", "mi", "tu", "su", "camion", "camiones", "vehiculo", "vehiculos",
+    "pesado", "pesados", "pieza", "piezas", "repuesto", "repuestos", "parte", "partes",
+    "venden", "manejan", "tengo", "puedes", "decirme", "darme", "ver", "sobre",
+    "algun", "alguna", "algo", "cliente", "clientes", "proveedor", "proveedores",
+    "cotizar", "cotizacion", "mensaje", "mensajito", "whatsapp", "recomiendas", "recomienda",
+    "dime", "explica", "explicame", "detalle", "detalles", "resumen", "pregunta",
+    "preguntando", "ofrecer", "ofrezco", "digo", "barato", "economico", "mejor",
+    "cual", "cuales", "almacen", "inventario", "encargo", "pedir", "comprar",
+    "un", "el", "la", "lo", "le", "les", "me", "te", "se", "nos", "de", "en", "al",
+    "es", "son", "si", "no", "ya", "mas", "muy", "bien", "pero", "porque", "cuando",
+    "tambien", "aqui", "pidiendo", "pide", "buscando", "quiere", "necesita", "viene",
+    "senor", "amigo", "puedo", "puede", "pueden", "hacer", "dar", "mandar", "mandarle",
+    "enviar", "escribir", "redactame", "redacta", "dame", "ayudame", "vamos", "tenemos",
+    "habia", "estaba", "corto", "amable", "contadas", "contados", "contado",
 }
 
 CATALOG_KEYWORDS = {
@@ -345,6 +356,29 @@ def count_parts() -> int:
         return int(conn.execute("SELECT COUNT(*) FROM parts").fetchone()[0])
 
 
+def get_inventory_summary(recent_limit: int = 8) -> dict[str, Any]:
+    with _get_connection() as conn:
+        total = int(conn.execute("SELECT COUNT(*) FROM parts").fetchone()[0])
+        in_stock = int(conn.execute("SELECT COUNT(*) FROM parts WHERE stock > 0").fetchone()[0])
+        counted = int(conn.execute("SELECT COUNT(*) FROM parts WHERE TRIM(counted_at) != ''").fetchone()[0])
+        recent_rows = conn.execute(
+            """
+            SELECT sku, name, stock, price, shelf, counted_at
+            FROM parts
+            WHERE TRIM(counted_at) != '' OR stock > 0
+            ORDER BY counted_at DESC, stock DESC
+            LIMIT ?
+            """,
+            (recent_limit,),
+        ).fetchall()
+    return {
+        "total_parts": total,
+        "in_stock_count": in_stock,
+        "counted_count": counted,
+        "recent_counted": [dict(r) for r in recent_rows],
+    }
+
+
 def list_parts() -> list[dict[str, Any]]:
     with _get_connection() as conn:
         rows = conn.execute(
@@ -544,7 +578,7 @@ def search_parts(query: str, limit: int = 6) -> list[dict[str, Any]]:
             direct_full_hits.append((score, part))
         elif matched_tokens == n_tokens:
             slang_full_hits.append((score, part))
-        elif n_tokens >= 3 and matched_tokens >= max(2, n_tokens - 1):
+        elif n_tokens >= 3 and matched_tokens >= max(2, (n_tokens * 2) // 3):
             partial_hits.append((score, part))
 
     if exact_code_hits:
