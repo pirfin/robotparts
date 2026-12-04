@@ -798,34 +798,6 @@ def count_supplier_items() -> int:
         return int(conn.execute("SELECT COUNT(*) FROM supplier_items").fetchone()[0])
 
 
-def get_suppliers_summary(top_limit: int = 12) -> dict[str, Any]:
-    _ensure_synced()
-    init_suppliers_table()
-    with sqlite3.connect(database.DB_PATH) as conn:
-        total_items = int(conn.execute("SELECT COUNT(*) FROM supplier_items").fetchone()[0])
-        total_suppliers = int(
-            conn.execute("SELECT COUNT(DISTINCT supplier_name) FROM supplier_items").fetchone()[0]
-        )
-        top_rows = conn.execute(
-            """
-            SELECT supplier_name, COUNT(*) AS cnt, MAX(contact) AS contact
-            FROM supplier_items
-            GROUP BY supplier_name
-            ORDER BY cnt DESC
-            LIMIT ?
-            """,
-            (top_limit,),
-        ).fetchall()
-    return {
-        "total_items": total_items,
-        "total_suppliers": total_suppliers,
-        "top_suppliers": [
-            {"name": r[0], "count": int(r[1]), "contact": r[2] or ""}
-            for r in top_rows
-        ],
-    }
-
-
 def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text))
 
@@ -981,7 +953,7 @@ def search_suppliers(query: str, limit: int = 4) -> list[dict[str, Any]]:
             direct_full_hits.append((score, item))
         elif matched == n_tokens:
             slang_full_hits.append((score, item))
-        elif n_tokens >= 3 and matched >= max(2, (n_tokens * 2) // 3):
+        elif n_tokens >= 3 and matched >= max(2, n_tokens - 1):
             partial_hits.append((score, item))
 
     if exact_code_hits:

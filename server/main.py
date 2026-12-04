@@ -90,6 +90,15 @@ class KnowledgeCreate(BaseModel):
     note: str = Field(..., min_length=3, max_length=1000)
 
 
+class ClientUpdate(BaseModel):
+    has_credit: bool | None = None
+    credit_limit: float | None = Field(default=None, ge=0)
+    credit_days: int | None = Field(default=None, ge=0)
+    balance: float | None = Field(default=None, ge=0)
+    phone: str | None = None
+    notes: str | None = None
+
+
 @app.get("/health")
 async def health() -> dict[str, Any]:
     ollama_ok, model = await ai_employee.check_ollama_status()
@@ -99,6 +108,8 @@ async def health() -> dict[str, Any]:
         "ollama_connected": ollama_ok,
         "ollama_model": model,
         "total_parts": database.count_parts(),
+        "total_clients": database.count_clients(),
+        "credit_clients": database.count_credit_clients(),
         "total_notes": len(database.list_knowledge()),
     }
 
@@ -193,4 +204,30 @@ async def patch_part(sku: str, patch: PartUpdate) -> dict[str, Any]:
     updated = database.update_part(sku, patch.model_dump())
     if not updated:
         raise HTTPException(status_code=404, detail=f"No se encontró el SKU '{sku}'.")
+    return updated
+
+
+@app.get("/clients")
+async def get_clients(
+    q: str | None = Query(default=None),
+    credit_only: bool = Query(default=False),
+) -> dict[str, Any]:
+    items = (
+        database.search_clients(q, only_credit=credit_only, limit=100)
+        if q
+        else database.list_clients(only_credit=credit_only, limit=500)
+    )
+    return {
+        "count": len(items),
+        "total_clients": database.count_clients(),
+        "credit_clients": database.count_credit_clients(),
+        "clients": items,
+    }
+
+
+@app.patch("/clients/{code}")
+async def patch_client(code: str, patch: ClientUpdate) -> dict[str, Any]:
+    updated = database.update_client(code, patch.model_dump())
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"No se encontró el cliente '{code}'.")
     return updated

@@ -21,23 +21,12 @@ def _invalidate_parts_cache() -> None:
 STOP_WORDS = {
     "hola", "buenas", "buenos", "dias", "tardes", "noches", "gracias", "por", "favor",
     "tienen", "tienes", "tiene", "hay", "busco", "necesito", "quiero", "quisiera",
-    "cuanto", "cuantos", "cuantas", "cuesta", "vale", "precio", "precios", "stock",
-    "disponible", "disponibles", "para", "con", "sin", "del", "las", "los", "una",
-    "uno", "unos", "unas", "que", "como", "donde", "esta", "estan", "ese", "esa",
-    "esto", "este", "mi", "tu", "su", "camion", "camiones", "vehiculo", "vehiculos",
-    "pesado", "pesados", "pieza", "piezas", "repuesto", "repuestos", "parte", "partes",
-    "venden", "manejan", "tengo", "puedes", "decirme", "darme", "ver", "sobre",
-    "algun", "alguna", "algo", "cliente", "clientes", "proveedor", "proveedores",
-    "cotizar", "cotizacion", "mensaje", "mensajito", "whatsapp", "recomiendas", "recomienda",
-    "dime", "explica", "explicame", "detalle", "detalles", "resumen", "pregunta",
-    "preguntando", "ofrecer", "ofrezco", "digo", "barato", "economico", "mejor",
-    "cual", "cuales", "almacen", "inventario", "encargo", "pedir", "comprar",
-    "un", "el", "la", "lo", "le", "les", "me", "te", "se", "nos", "de", "en", "al",
-    "es", "son", "si", "no", "ya", "mas", "muy", "bien", "pero", "porque", "cuando",
-    "tambien", "aqui", "pidiendo", "pide", "buscando", "quiere", "necesita", "viene",
-    "senor", "amigo", "puedo", "puede", "pueden", "hacer", "dar", "mandar", "mandarle",
-    "enviar", "escribir", "redactame", "redacta", "dame", "ayudame", "vamos", "tenemos",
-    "habia", "estaba", "corto", "amable", "contadas", "contados", "contado",
+    "cuanto", "cuesta", "vale", "precio", "precios", "stock", "disponible", "disponibles",
+    "para", "con", "sin", "del", "las", "los", "una", "uno", "unos", "unas", "que",
+    "como", "donde", "esta", "estan", "ese", "esa", "esto", "este", "mi", "tu", "su",
+    "camion", "camiones", "vehiculo", "vehiculos", "pesado", "pesados", "pieza", "piezas",
+    "repuesto", "repuestos", "parte", "partes", "venden", "manejan", "tengo", "puedes",
+    "decirme", "darme", "ver", "sobre", "algun", "alguna", "algo",
 }
 
 CATALOG_KEYWORDS = {
@@ -314,6 +303,25 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS clients (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL,
+                rif TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                address TEXT NOT NULL DEFAULT '',
+                contact TEXT NOT NULL DEFAULT '',
+                has_credit INTEGER NOT NULL DEFAULT 0,
+                credit_limit REAL NOT NULL DEFAULT 0,
+                credit_days INTEGER NOT NULL DEFAULT 0,
+                balance REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'A',
+                notes TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
         count = conn.execute("SELECT COUNT(*) FROM parts").fetchone()[0]
         if count == 0:
             conn.executemany(
@@ -354,29 +362,6 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
 def count_parts() -> int:
     with _get_connection() as conn:
         return int(conn.execute("SELECT COUNT(*) FROM parts").fetchone()[0])
-
-
-def get_inventory_summary(recent_limit: int = 8) -> dict[str, Any]:
-    with _get_connection() as conn:
-        total = int(conn.execute("SELECT COUNT(*) FROM parts").fetchone()[0])
-        in_stock = int(conn.execute("SELECT COUNT(*) FROM parts WHERE stock > 0").fetchone()[0])
-        counted = int(conn.execute("SELECT COUNT(*) FROM parts WHERE TRIM(counted_at) != ''").fetchone()[0])
-        recent_rows = conn.execute(
-            """
-            SELECT sku, name, stock, price, shelf, counted_at
-            FROM parts
-            WHERE TRIM(counted_at) != '' OR stock > 0
-            ORDER BY counted_at DESC, stock DESC
-            LIMIT ?
-            """,
-            (recent_limit,),
-        ).fetchall()
-    return {
-        "total_parts": total,
-        "in_stock_count": in_stock,
-        "counted_count": counted,
-        "recent_counted": [dict(r) for r in recent_rows],
-    }
 
 
 def list_parts() -> list[dict[str, Any]]:
@@ -578,7 +563,7 @@ def search_parts(query: str, limit: int = 6) -> list[dict[str, Any]]:
             direct_full_hits.append((score, part))
         elif matched_tokens == n_tokens:
             slang_full_hits.append((score, part))
-        elif n_tokens >= 3 and matched_tokens >= max(2, (n_tokens * 2) // 3):
+        elif n_tokens >= 3 and matched_tokens >= max(2, n_tokens - 1):
             partial_hits.append((score, part))
 
     if exact_code_hits:
@@ -784,4 +769,194 @@ def delete_knowledge(note_id: int) -> bool:
         cur = conn.execute("DELETE FROM store_knowledge WHERE id = ?", (note_id,))
         conn.commit()
         return cur.rowcount > 0
+
+
+# --- Clients & Credit (Valery CLIENTES) ---
+
+def _client_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": int(row["id"]),
+        "code": str(row["code"]),
+        "name": str(row["name"]),
+        "rif": str(row["rif"]),
+        "phone": str(row["phone"]),
+        "address": str(row["address"]),
+        "contact": str(row["contact"]),
+        "has_credit": bool(row["has_credit"]),
+        "credit_limit": float(row["credit_limit"]),
+        "credit_days": int(row["credit_days"]),
+        "balance": float(row["balance"]),
+        "status": str(row["status"]),
+        "notes": str(row["notes"]),
+    }
+
+
+def count_clients() -> int:
+    with _get_connection() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0])
+
+
+def count_credit_clients() -> int:
+    with _get_connection() as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM clients WHERE has_credit = 1").fetchone()[0])
+
+
+def get_client_by_code(code: str) -> dict[str, Any] | None:
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM clients WHERE UPPER(code) = UPPER(?)", (code.strip(),)
+        ).fetchone()
+        return _client_row_to_dict(row) if row else None
+
+
+def list_clients(only_credit: bool = False, limit: int = 500) -> list[dict[str, Any]]:
+    with _get_connection() as conn:
+        where = "WHERE has_credit = 1" if only_credit else ""
+        rows = conn.execute(
+            f"""
+            SELECT * FROM clients
+            {where}
+            ORDER BY has_credit DESC, balance DESC, credit_limit DESC, name
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+        return [_client_row_to_dict(r) for r in rows]
+
+
+def search_clients(query: str, only_credit: bool = False, limit: int = 50) -> list[dict[str, Any]]:
+    norm_q = _normalize(query).strip()
+    if not norm_q:
+        return list_clients(only_credit=only_credit, limit=limit)
+
+    client_stop = STOP_WORDS | {
+        "cliente", "clientes", "credito", "creditos", "fiado", "debe", "deuda", "saldo",
+        "limite", "dias", "quien", "quienes", "cual", "cuales", "nosotros", "con", "sin",
+        "revisa", "dime", "busca", "buscar", "rif", "senor", "sr", "empresa", "compania",
+    }
+    tokens = list(dict.fromkeys(t for t in norm_q.split() if len(t) >= 2 and t not in client_stop))
+    if not tokens:
+        return list_clients(only_credit=only_credit, limit=limit)
+
+    all_clients = list_clients(only_credit=only_credit, limit=5000)
+    compact_q = _compact_code(norm_q)
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for cl in all_clients:
+        code_n = _normalize(cl["code"]).strip()
+        rif_n = _normalize(cl["rif"]).strip()
+        name_n = _normalize(cl["name"]).strip()
+        phone_n = _normalize(cl["phone"]).strip()
+        contact_n = _normalize(cl["contact"]).strip()
+
+        code_c = _compact_code(code_n)
+        rif_c = _compact_code(rif_n)
+        name_w = _words(name_n)
+        contact_w = _words(contact_n)
+
+        score = 0
+        matched = 0
+        exact_id = False
+        if compact_q and len(compact_q) >= 4 and (compact_q == code_c or compact_q == rif_c):
+            score += 50
+            exact_id = True
+            matched = len(tokens)
+        else:
+            for tok in tokens:
+                pts = 0
+                tc = _compact_code(tok)
+                if tc and len(tc) >= 4 and (tc == code_c or tc == rif_c or tc in rif_c or tc in code_c):
+                    pts += 30
+                    if tc == code_c or tc == rif_c:
+                        exact_id = True
+                pts += _word_match_score(tok, name_w, exact_pts=12, prefix_pts=7)
+                pts += _word_match_score(tok, contact_w, exact_pts=6, prefix_pts=3)
+                if tok in phone_n and len(tok) >= 4:
+                    pts += 10
+                if pts > 0:
+                    score += pts
+                    matched += 1
+
+        if score == 0:
+            continue
+        if exact_id or matched == len(tokens):
+            if cl["has_credit"]:
+                score += 4
+            scored.append((score, cl))
+
+    scored.sort(key=lambda x: (-x[0], -int(x[1]["has_credit"]), -x[1]["balance"], x[1]["name"]))
+    return [cl for _, cl in scored[:limit]]
+
+
+def bulk_upsert_clients(records: list[dict[str, Any]], replace_all: bool = False) -> tuple[int, int]:
+    """Bulk import Valery clients. Returns (created_count, updated_count)."""
+    with _get_connection() as conn:
+        if replace_all:
+            conn.execute("DELETE FROM clients")
+            existing_codes: set[str] = set()
+        else:
+            existing_codes = {
+                str(r[0]).upper()
+                for r in conn.execute("SELECT code FROM clients").fetchall()
+            }
+
+        created = 0
+        updated = 0
+        for rec in records:
+            c_up = rec["code"].upper()
+            if c_up in existing_codes:
+                updated += 1
+            else:
+                created += 1
+                existing_codes.add(c_up)
+
+        conn.executemany(
+            """
+            INSERT INTO clients (
+                code, name, rif, phone, address, contact,
+                has_credit, credit_limit, credit_days, balance, status, notes
+            ) VALUES (
+                :code, :name, :rif, :phone, :address, :contact,
+                :has_credit, :credit_limit, :credit_days, :balance, :status, :notes
+            )
+            ON CONFLICT(code) DO UPDATE SET
+                name = excluded.name,
+                rif = excluded.rif,
+                phone = excluded.phone,
+                address = excluded.address,
+                contact = excluded.contact,
+                has_credit = excluded.has_credit,
+                credit_limit = excluded.credit_limit,
+                credit_days = excluded.credit_days,
+                balance = excluded.balance,
+                status = excluded.status,
+                notes = excluded.notes
+            """,
+            records,
+        )
+        conn.commit()
+    return created, updated
+
+
+def update_client(code: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+    allowed = {
+        "name", "rif", "phone", "address", "contact",
+        "has_credit", "credit_limit", "credit_days", "balance", "status", "notes",
+    }
+    filtered: dict[str, Any] = {}
+    for k, v in updates.items():
+        if k in allowed and v is not None:
+            filtered[k] = int(bool(v)) if k == "has_credit" else v
+    if not filtered:
+        return get_client_by_code(code)
+
+    set_clause = ", ".join(f"{col} = ?" for col in filtered)
+    values = list(filtered.values()) + [code.strip()]
+    with _get_connection() as conn:
+        cur = conn.execute(
+            f"UPDATE clients SET {set_clause} WHERE UPPER(code) = UPPER(?)", values
+        )
+        conn.commit()
+        if cur.rowcount == 0:
+            return None
+    return get_client_by_code(code)
 

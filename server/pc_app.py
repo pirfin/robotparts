@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import ctypes
@@ -89,13 +89,14 @@ class RobotPartsPCApp:
         self._configure_styles()
         self._build_ui()
         self.refresh_inventory()
+        self.refresh_clients()
         self.refresh_knowledge()
         self._sync_folders_silent()
         self._append_bot_message(
-            "¡Hola! Soy tu compañero de mostrador en RobotParts Pesados. Podemos conversar sobre clientes, proveedores o cualquier detalle del inventario:\n"
-            "• 'Un cliente me pide una estopera de cigüeñal para Iveco Tector, ¿qué le ofrezco?'\n"
-            "• '¿Qué piezas tenemos contadas en el almacén?' o '¿Cuál proveedor tiene mejor precio para filtro de aceite Mack?'\n"
-            "• 'Recuerda que abrimos de lunes a sábado de 8am a 6pm' / 'Cambia el precio de 4890832 a $25'"
+            "¡Hola! Soy tu asistente de RobotParts Pesados. Puedes preguntarme por piezas o entrenarme aquí mismo:\n"
+            "• 'Recuerda que abrimos de lunes a sábado de 8am a 6pm'\n"
+            "• 'Agrega pieza: Turbo Holset HX40, marca Holset, para Cummins ISM, precio $650, stock 3'\n"
+            "• 'Cambia el precio de FLT-CUM-FS19765 a $42'"
         )
         self.root.after(1200, self._poll_status)
 
@@ -208,22 +209,25 @@ class RobotPartsPCApp:
         )
         self.tunnel_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
-        # Notebook tabs: Chat + Inventory + Suppliers + Memory
+        # Notebook tabs: Chat + Inventory + Suppliers + Clients + Memory
         notebook = ttk.Notebook(self.root)
         notebook.pack(fill=tk.BOTH, expand=True, padx=16, pady=(4, 14))
 
         chat_tab = tk.Frame(notebook, bg="#F4F6FA")
         inv_tab = tk.Frame(notebook, bg="#F4F6FA")
         sup_tab = tk.Frame(notebook, bg="#F4F6FA")
+        cli_tab = tk.Frame(notebook, bg="#F4F6FA")
         mem_tab = tk.Frame(notebook, bg="#F4F6FA")
         notebook.add(chat_tab, text="  Chat con Empleado IA  ")
         notebook.add(inv_tab, text="  Inventario de Camiones  ")
         notebook.add(sup_tab, text="  Proveedores (Por Encargo)  ")
+        notebook.add(cli_tab, text="  Clientes y Crédito  ")
         notebook.add(mem_tab, text="  Memoria y Carpetas  ")
 
         self._build_chat_tab(chat_tab)
         self._build_inventory_tab(inv_tab)
         self._build_suppliers_tab(sup_tab)
+        self._build_clients_tab(cli_tab)
         self._build_memory_tab(mem_tab)
 
     def _build_chat_tab(self, parent: tk.Frame) -> None:
@@ -558,6 +562,261 @@ class RobotPartsPCApp:
                 ),
             )
 
+    def _build_clients_tab(self, parent: tk.Frame) -> None:
+        toolbar = tk.Frame(parent, bg="#F4F6FA", padx=8, pady=8)
+        toolbar.pack(fill=tk.X)
+
+        tk.Label(
+            toolbar,
+            text="Buscar cliente:",
+            font=("Segoe UI", 10, "bold"),
+            fg="#0F172A",
+            bg="#F4F6FA",
+        ).pack(side=tk.LEFT)
+
+        self.cli_search_var = tk.StringVar()
+        self.cli_search_var.trace_add("write", lambda *_: self.refresh_clients())
+        ttk.Entry(toolbar, textvariable=self.cli_search_var, width=26, font=("Segoe UI", 10)).pack(
+            side=tk.LEFT, padx=(8, 10)
+        )
+
+        self.cli_only_credit_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            toolbar,
+            text="Solo con crédito",
+            variable=self.cli_only_credit_var,
+            command=self.refresh_clients,
+            bg="#F4F6FA",
+            fg="#0F172A",
+            font=("Segoe UI", 9, "bold"),
+            activebackground="#F4F6FA",
+            cursor="hand2",
+        ).pack(side=tk.LEFT, padx=(0, 10))
+
+        self.cli_summary_var = tk.StringVar(value="0 clientes · 0 con crédito")
+        tk.Label(
+            toolbar,
+            textvariable=self.cli_summary_var,
+            font=("Segoe UI", 9, "bold"),
+            fg="#15803D",
+            bg="#F4F6FA",
+        ).pack(side=tk.LEFT)
+
+        tk.Button(
+            toolbar,
+            text="Importar clientes (.gdk / Excel)",
+            command=self._import_clients_dialog,
+            bg="#0F766E",
+            fg="white",
+            relief=tk.FLAT,
+            padx=12,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        tk.Button(
+            toolbar,
+            text="Editar crédito",
+            command=self._edit_selected_client_credit,
+            bg="#1565C0",
+            fg="white",
+            relief=tk.FLAT,
+            padx=12,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        hint = tk.Label(
+            parent,
+            text="Importa tus clientes y sus límites/días de crédito directamente desde el respaldo .gdk de Valery (sin tocar tu inventario). También puedes preguntar en el chat: '¿Qué clientes tienen crédito?' o '¿Tiene crédito [nombre]?'",
+            font=("Segoe UI", 9),
+            fg="#475569",
+            bg="#F4F6FA",
+            anchor="w",
+        )
+        hint.pack(fill=tk.X, padx=10, pady=(0, 6))
+
+        table_frame = tk.Frame(parent, bg="white", padx=8, pady=8)
+        table_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 8))
+
+        cols = ("code", "name", "rif", "phone", "credit", "limit", "days", "balance")
+        self.cli_tree = ttk.Treeview(table_frame, columns=cols, show="headings")
+        self.cli_tree.heading("code", text="Código")
+        self.cli_tree.heading("name", text="Cliente / Razón Social")
+        self.cli_tree.heading("rif", text="RIF / Cédula")
+        self.cli_tree.heading("phone", text="Teléfono")
+        self.cli_tree.heading("credit", text="Crédito")
+        self.cli_tree.heading("limit", text="Límite $")
+        self.cli_tree.heading("days", text="Días")
+        self.cli_tree.heading("balance", text="Saldo $")
+
+        self.cli_tree.column("code", width=90, anchor="w")
+        self.cli_tree.column("name", width=260, anchor="w")
+        self.cli_tree.column("rif", width=110, anchor="w")
+        self.cli_tree.column("phone", width=130, anchor="w")
+        self.cli_tree.column("credit", width=70, anchor="center")
+        self.cli_tree.column("limit", width=85, anchor="e")
+        self.cli_tree.column("days", width=55, anchor="center")
+        self.cli_tree.column("balance", width=85, anchor="e")
+
+        self.cli_tree.tag_configure("has_credit", background="#ECFDF5", foreground="#065F46")
+        self.cli_tree.bind("<Double-1>", lambda _: self._edit_selected_client_credit())
+
+        vsb = ttk.Scrollbar(table_frame, orient="vertical", command=self.cli_tree.yview)
+        self.cli_tree.configure(yscrollcommand=vsb.set)
+        self.cli_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+
+    def refresh_clients(self) -> None:
+        if not hasattr(self, "cli_tree"):
+            return
+        q = self.cli_search_var.get().strip() if hasattr(self, "cli_search_var") else ""
+        only_credit = bool(self.cli_only_credit_var.get()) if hasattr(self, "cli_only_credit_var") else False
+        items = (
+            database.search_clients(q, only_credit=only_credit, limit=200)
+            if q
+            else database.list_clients(only_credit=only_credit, limit=500)
+        )
+        total = database.count_clients()
+        credit_total = database.count_credit_clients()
+        self.cli_summary_var.set(f"{total} clientes · {credit_total} con crédito")
+
+        for row in self.cli_tree.get_children():
+            self.cli_tree.delete(row)
+        for c in items:
+            tag = ("has_credit",) if c["has_credit"] else ()
+            self.cli_tree.insert(
+                "",
+                tk.END,
+                iid=c["code"],
+                tags=tag,
+                values=(
+                    c["code"],
+                    c["name"],
+                    c["rif"],
+                    c["phone"],
+                    "SÍ" if c["has_credit"] else "NO",
+                    f"${c['credit_limit']:.2f}" if c["credit_limit"] > 0 else "-",
+                    str(c["credit_days"]) if c["credit_days"] > 0 else "-",
+                    f"${c['balance']:.2f}" if c["balance"] > 0 else "$0.00",
+                ),
+            )
+
+    def _import_clients_dialog(self) -> None:
+        DATA_GDK_DIR.mkdir(parents=True, exist_ok=True)
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            initialdir=str(DATA_GDK_DIR),
+            title="Importar clientes de Valery (.gdk, .fdb, .xlsx, .csv)",
+            filetypes=[
+                ("Valery / Clientes", "*.gdk *.gbk *.fdb *.xlsx *.xlsm *.csv *.txt"),
+                ("Respaldo Valery (.gdk)", "*.gdk *.gbk"),
+                ("Excel / CSV", "*.xlsx *.xlsm *.csv *.txt"),
+                ("Todos los archivos", "*.*"),
+            ],
+        )
+        if not path:
+            return
+
+        self.subtitle_var.set("Importando clientes y créditos desde Valery (sin tocar tu inventario)...")
+
+        def worker() -> None:
+            try:
+                res = importer.import_clients_file(path, replace_all=False)
+
+                def on_ok() -> None:
+                    self.refresh_clients()
+                    messagebox.showinfo(
+                        "Clientes importados",
+                        f"Formato: {res['format']}\n"
+                        f"Clientes nuevos: {res['created']}\n"
+                        f"Clientes actualizados: {res['updated']}\n"
+                        f"Clientes con crédito: {res['with_credit']}",
+                        parent=self.root,
+                    )
+
+                self.root.after(0, on_ok)
+            except Exception as exc:
+                self.root.after(0, lambda: messagebox.showerror("Error al importar clientes", str(exc), parent=self.root))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _edit_selected_client_credit(self) -> None:
+        selected = self.cli_tree.selection()
+        if not selected:
+            messagebox.showinfo("Selecciona un cliente", "Haz clic en un cliente de la lista primero.", parent=self.root)
+            return
+        code = selected[0]
+        client = database.get_client_by_code(code)
+        if not client:
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title(f"Crédito — {client['name']}")
+        win.geometry("400x310")
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.grab_set()
+
+        frm = tk.Frame(win, padx=16, pady=14)
+        frm.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(frm, text=f"{client['name']} ({client['code']})", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        if client["rif"]:
+            tk.Label(frm, text=f"RIF: {client['rif']}  ·  Tel: {client['phone']}", font=("Segoe UI", 9), fg="#475569").pack(anchor="w", pady=(0, 10))
+
+        has_credit_var = tk.BooleanVar(value=bool(client["has_credit"]))
+        tk.Checkbutton(frm, text="Tiene crédito autorizado con nosotros", variable=has_credit_var, font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 8))
+
+        def row_entry(label: str, init_val: str) -> tk.StringVar:
+            r = tk.Frame(frm)
+            r.pack(fill=tk.X, pady=3)
+            tk.Label(r, text=label, width=18, anchor="w", font=("Segoe UI", 9)).pack(side=tk.LEFT)
+            v = tk.StringVar(value=init_val)
+            ttk.Entry(r, textvariable=v).pack(side=tk.LEFT, fill=tk.X, expand=True)
+            return v
+
+        lim_var = row_entry("Límite de crédito ($):", f"{client['credit_limit']:.2f}")
+        days_var = row_entry("Días de crédito:", str(client["credit_days"]))
+        bal_var = row_entry("Saldo pendiente ($):", f"{client['balance']:.2f}")
+        notes_var = row_entry("Notas:", client["notes"])
+
+        def save() -> None:
+            try:
+                lim = max(0.0, float(lim_var.get().replace(",", ".").strip() or "0"))
+                days = max(0, int(days_var.get().strip() or "0"))
+                bal = max(0.0, float(bal_var.get().replace(",", ".").strip() or "0"))
+            except ValueError:
+                messagebox.showerror("Valor inválido", "Revisa que límite, días y saldo sean números válidos.", parent=win)
+                return
+            database.update_client(
+                code,
+                {
+                    "has_credit": has_credit_var.get(),
+                    "credit_limit": lim,
+                    "credit_days": days,
+                    "balance": bal,
+                    "notes": notes_var.get().strip(),
+                },
+            )
+            self.refresh_clients()
+            win.destroy()
+
+        tk.Button(
+            frm,
+            text="Guardar cambios",
+            command=save,
+            bg="#1565C0",
+            fg="white",
+            relief=tk.FLAT,
+            padx=14,
+            pady=7,
+            font=("Segoe UI", 10, "bold"),
+            cursor="hand2",
+        ).pack(pady=(12, 0), anchor="e")
+
     def _build_memory_tab(self, parent: tk.Frame) -> None:
         folders_bar = tk.Frame(parent, bg="white", padx=14, pady=10)
         folders_bar.pack(fill=tk.X, padx=8, pady=(8, 4))
@@ -752,12 +1011,20 @@ class RobotPartsPCApp:
 
                 def on_ok() -> None:
                     self.refresh_inventory()
+                    self.refresh_clients()
+                    cli_extra = ""
+                    if summary.get("clients_created") or summary.get("clients_updated"):
+                        cli_extra = (
+                            f"\nClientes importados: {summary.get('clients_created', 0)} nuevos / "
+                            f"{summary.get('clients_updated', 0)} actualizados "
+                            f"({summary.get('clients_credit', 0)} con crédito)"
+                        )
                     messagebox.showinfo(
                         "Importación completada",
                         f"Formato detectado: {summary['format']}\n"
                         f"Piezas nuevas agregadas: {summary['created']}\n"
                         f"Piezas actualizadas: {summary['updated']}\n"
-                        f"Filas omitidas: {summary['skipped']}",
+                        f"Filas omitidas: {summary['skipped']}{cli_extra}",
                         parent=self.root,
                     )
 

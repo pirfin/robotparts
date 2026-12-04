@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import re
-import time
 import unicodedata
 import uuid
 from collections import defaultdict
@@ -14,27 +13,17 @@ import database
 import suppliers
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
-PREFERRED_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
-MODEL_PRIORITY = (
-    PREFERRED_MODEL,
-    "qwen2.5:3b",
-    "llama3.2:latest",
-    "qwen3.5:2b",
-    "hermes3:latest",
-    "llama3.2:1b",
-    "qwen3.5:0.8b",
-    "qwen2.5:0.5b",
-)
-MAX_HISTORY_MESSAGES = 12
+PREFERRED_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:0.5b")
+MAX_HISTORY_MESSAGES = 6
 
 _sessions: dict[str, list[dict[str, str]]] = defaultdict(list)
-_session_context: dict[str, dict[str, Any]] = {}
-_ollama_cache: tuple[float, bool, str] = (0.0, False, PREFERRED_MODEL)
 
-SYSTEM_PROMPT = """Eres el compañero de mostrador de "RobotParts Pesados" (repuestos de camiones y vehículos pesados: Mack, Iveco, Fuller, Cummins, frenos de aire, diésel).
-Habla en español natural, cercano y humano (como un colega de confianza).
-Ayudas a conversar sobre clientes (cotizaciones, mensajes de WhatsApp, qué ofrecer), proveedores (comparar precios, teléfonos) e inventario (códigos, precios, stock, estanterías).
-Usa SOLO los datos reales de los bloques [RESUMEN], [INVENTARIO VALERY], [PROVEEDORES] y [MEMORIA DE LA TIENDA]; nunca inventes precios, códigos ni stock. Responde claro y directo en 2 a 4 oraciones (o más si piden redactar un mensaje)."""
+SYSTEM_PROMPT = """Eres el empleado de mostrador de "RobotParts Pesados", tienda especializada EXCLUSIVAMENTE en repuestos para camiones y vehículos pesados (Mack, Iveco, Fuller, frenos de aire, motor diésel, etc.).
+REGLAS ESTRICTAS:
+1. Responde siempre en español, amable y directo (2 a 3 oraciones cortas).
+2. Usa ÚNICAMENTE los productos reales del bloque [INVENTARIO VALERY] y las reglas de [MEMORIA DE LA TIENDA].
+3. PROHIBIDO mencionar carros pequeños, autos normales o repuestos que no estén en [INVENTARIO VALERY].
+4. Da siempre el nombre exacto de la pieza, código Valery, precio, stock y estantería real."""
 
 
 def _strip_accents(text: str) -> str:
@@ -42,31 +31,22 @@ def _strip_accents(text: str) -> str:
     return "".join(c for c in nfkd if not unicodedata.combining(c))
 
 
-async def check_ollama_status(use_cache: bool = False) -> tuple[bool, str]:
+async def check_ollama_status() -> tuple[bool, str]:
     """Return (is_connected, active_model_name)."""
-    global _ollama_cache
-    now = time.monotonic()
-    if use_cache and (now - _ollama_cache[0]) < 120.0 and _ollama_cache[1]:
-        return _ollama_cache[1], _ollama_cache[2]
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        async with httpx.AsyncClient(timeout=1.5) as client:
             resp = await client.get(f"{OLLAMA_URL}/api/tags")
             resp.raise_for_status()
             data = resp.json()
             models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
             if not models:
-                _ollama_cache = (now, False, PREFERRED_MODEL)
                 return False, PREFERRED_MODEL
-            for pref in MODEL_PRIORITY:
-                if pref in models:
-                    _ollama_cache = (now, True, pref)
-                    return True, pref
+            if PREFERRED_MODEL in models:
+                return True, PREFERRED_MODEL
             for m in models:
                 low = m.lower()
                 if "embed" not in low and "vision" not in low:
-                    _ollama_cache = (now, True, m)
                     return True, m
-            _ollama_cache = (now, True, models[0])
             return True, models[0]
     except Exception:
         return False, PREFERRED_MODEL
@@ -74,7 +54,6 @@ async def check_ollama_status(use_cache: bool = False) -> tuple[bool, str]:
 
 def reset_session(session_id: str) -> None:
     _sessions.pop(session_id, None)
-    _session_context.pop(session_id, None)
 
 
 def try_handle_training_command(user_message: str) -> tuple[str, list[dict[str, Any]]] | None:
@@ -220,58 +199,16 @@ def _format_knowledge_context() -> str:
 
 def _format_inventory_context(parts: list[dict[str, Any]]) -> str:
     if not parts:
-        return "[INVENTARIO VALERY]\nSin coincidencias directas para esta consulta."
+        return "[INVENTARIO VALERY]\nSin coincidencias."
     lines = ["[INVENTARIO VALERY]"]
-    for p in parts[:4]:
+    for p in parts[:3]:
         estado = f"{p['stock']} disponibles" if p["stock"] > 0 else "AGOTADO (0)"
-        shelf = _shelf_text(p)
-        shelf_str = f" | Ubicación: {shelf}" if shelf else ""
-        alt_str = f" | Alternos/OEM: {p['oem_ref']}" if p.get("oem_ref") else ""
-        compat = f" | Aplica: {p['compatible_models']}" if p.get("compatible_models") else ""
-        extra = f" | Notas: {p['description']}" if p.get("description") else ""
-        counted = f" | Contado: {p['counted_at']}" if p.get("counted_at") else ""
+        extra = f" | {p['description']}" if p.get("description") else ""
+        compat = f" | Modelo: {p['compatible_models']}" if p.get("compatible_models") else ""
         lines.append(
-            f"- {p['name']} | Código Valery: {p['sku']}{alt_str} | Depto: {p['category']} | Marca: {p['brand']}"
-            f"{compat} | Precio: ${p['price']:.2f} | Stock: {estado}{shelf_str}{counted}{extra}"
+            f"- {p['name']} | Código: {p['sku']} | Depto: {p['category']} | Marca: {p['brand']}"
+            f"{compat} | Precio: ${p['price']:.2f} | Stock: {estado}{extra}"
         )
-    return "\n".join(lines)
-
-
-def _format_suppliers_context(sup_items: list[dict[str, Any]]) -> str:
-    if not sup_items:
-        return "[PROVEEDORES]\nSin coincidencias directas para esta consulta."
-    lines = ["[PROVEEDORES]"]
-    for s in sup_items[:4]:
-        price_str = f"${s['price']:.2f}" if float(s.get("price") or 0) > 0 else "Consultar"
-        code_str = f" | Cód: {s['code']}" if s.get("code") else ""
-        brand_str = f" | Marca: {s['brand']}" if s.get("brand") else ""
-        exist_str = f" | Disp: {s['exist']}" if s.get("exist") else ""
-        tel_str = f" | Tel: {s['contact']}" if s.get("contact") else ""
-        src_str = f" | Lista: {s['source_file']}" if s.get("source_file") else ""
-        lines.append(
-            f"- Proveedor: {s['supplier_name']} | Pieza: {s['name']}{code_str}{brand_str}"
-            f" | Precio: {price_str}{exist_str}{tel_str}{src_str}"
-        )
-    return "\n".join(lines)
-
-
-def _format_store_summary(detailed: bool = False) -> str:
-    inv = database.get_inventory_summary(recent_limit=5)
-    sup = suppliers.get_suppliers_summary(top_limit=6)
-    lines = [
-        f"[RESUMEN] Valery: {inv['total_parts']} piezas ({inv['counted_count']} contadas, {inv['in_stock_count']} con stock). "
-        f"Proveedores: {sup['total_items']} ítems de {sup['total_suppliers']} proveedores."
-    ]
-    if detailed:
-        if inv["recent_counted"]:
-            rec_txt = "; ".join(
-                f"{r['name']} ({r['sku']}, stock {r['stock']}, est. {r['shelf'] or 'N/A'}, ${float(r['price']):.2f})"
-                for r in inv["recent_counted"][:5]
-            )
-            lines.append(f"Contadas/con stock: {rec_txt}.")
-        if sup["top_suppliers"]:
-            sup_names = ", ".join(f"{s['name']} ({s['count']})" for s in sup["top_suppliers"][:6])
-            lines.append(f"Principales proveedores: {sup_names}.")
     return "\n".join(lines)
 
 
@@ -371,64 +308,133 @@ def _format_supplier_options(sup_items: list[dict[str, Any]]) -> str:
     return " Por encargo la puedes conseguir con: " + "; ".join(bits) + "."
 
 
-def _build_human_fallback_reply(
+def _build_valery_exact_reply(
     parts: list[dict[str, Any]],
-    sup_matches: list[dict[str, Any]],
     user_message: str = "",
-) -> str:
-    """Warm, natural Spanish fallback when Ollama is offline."""
-    norm = _strip_accents(user_message)
-    if not parts and not sup_matches:
-        if any(w in norm for w in ("cuantas", "cuantos", "resumen", "contad", "almacen", "proveedores")):
-            inv = database.get_inventory_summary(recent_limit=5)
-            sup = suppliers.get_suppliers_summary(top_limit=6)
-            sup_names = ", ".join(s["name"] for s in sup["top_suppliers"][:5])
+) -> tuple[str, list[dict[str, Any]]]:
+    """Builds a 100% accurate, zero-hallucination Spanish reply + combined Valery & supplier cards."""
+    if not parts:
+        sup_matches = suppliers.search_suppliers(user_message, limit=3) if user_message else []
+        if sup_matches:
+            sup_cards = [_supplier_to_part_card(s) for s in sup_matches]
             return (
-                f"Te cuento cómo vamos: en Valery tenemos {inv['total_parts']} piezas registradas "
-                f"({inv['counted_count']} contadas físicamente y {inv['in_stock_count']} con stock disponible), "
-                f"y en proveedores tenemos {sup['total_items']} artículos de {sup['total_suppliers']} proveedores "
-                f"(como {sup_names}). ¿Quieres revisar alguna pieza o proveedor en específico?"
-            )
-        if any(w in norm for w in ("hola", "buenas", "buenos", "como estas", "que tal")):
-            return (
-                "¡Hola! Qué gusto saludarte. Aquí estoy pendiente del mostrador: "
-                "podemos revisar piezas del inventario, comparar proveedores o preparar alguna cotización para un cliente. ¿Qué necesitas?"
+                "No tenemos esa pieza en nuestro inventario de Valery, pero sí aparece en listas de proveedores."
+                + _format_supplier_options(sup_matches),
+                sup_cards,
             )
         return (
-            "No vi coincidencias exactas con eso en el inventario ni en las listas de proveedores. "
-            "Si me das un poquito más de detalle —como el código, el modelo de camión o el nombre del repuesto— lo buscamos enseguida."
+            "No encontré esa pieza en el inventario de Valery ni en las listas de proveedores. "
+            "Indícame el nombre exacto del repuesto, código o camión/sistema "
+            "(por ejemplo Mack, Iveco, Caja Fuller, frenos de aire o filtros de gasoil) para buscarlo.",
+            [],
         )
 
-    if not parts and sup_matches:
-        top = sup_matches[0]
-        price_txt = f" a ${top['price']:.2f}" if float(top.get("price") or 0) > 0 else ""
-        return (
-            f"Esa pieza no la tenemos ahorita en nuestro inventario de Valery, pero buena noticia: "
-            f"sí aparece por encargo con {top['supplier_name']} ({top['name']}{price_txt}). "
-            f"Abajo te dejo las tarjetas de proveedores con los detalles para que compares."
-        )
+    all_out_of_stock = all(p.get("stock", 0) <= 0 for p in parts[:3])
+    sup_limit = 3 if all_out_of_stock else 2
+    sup_matches = suppliers.search_suppliers(user_message, limit=sup_limit) if user_message else []
+    sup_cards = [_supplier_to_part_card(s) for s in sup_matches]
+    sup_suffix = _format_supplier_options(sup_matches) if (all_out_of_stock and sup_matches) else ""
+    combined_cards = list(parts) + sup_cards
 
-    top = parts[0]
     if len(parts) == 1:
-        stock_txt = f"tenemos {top['stock']} disponibles" if top["stock"] > 0 else "horita está agotada"
-        shelf = _shelf_text(top)
-        loc_txt = f" en {shelf}" if shelf else ""
-        sup_note = (
-            f" Además te dejé {len(sup_matches)} opción(es) de proveedores abajo por si la necesitas por encargo."
-            if sup_matches
-            else ""
-        )
+        p = parts[0]
+        stock_txt = f"tenemos {p['stock']} disponibles" if p["stock"] > 0 else "actualmente está agotado"
+        shelf = _shelf_text(p)
+        loc_txt = f" Está en {shelf}." if shelf else ""
+        alt_txt = f", alternos: {p['oem_ref']}" if p.get("oem_ref") else ""
+        extra = f" ({p['description']})" if p.get("description") else ""
         return (
-            f"¡Sí la encontré! Tenemos {top['name']} (código Valery {top['sku']}) a ${top['price']:.2f}, "
-            f"y {stock_txt}{loc_txt}.{sup_note}"
+            f"Sí, tenemos {p['name']} (código Valery {p['sku']}{alt_txt}, departamento {p['category']}). "
+            f"Su precio es ${p['price']:.2f}{extra} y {stock_txt}.{loc_txt}{sup_suffix}",
+            combined_cards,
         )
 
-    sup_note = f" y {len(sup_matches)} opciones de proveedores" if sup_matches else ""
-    return (
-        f"Mira, encontré {len(parts)} opciones en nuestro inventario{sup_note} — "
-        f"la más cercana es {top['name']} (código {top['sku']}) a ${top['price']:.2f}. "
-        f"Ahí abajo tienes las tarjetas; dime cuál le quieres ofrecer al cliente o si quieres que revisemos algún detalle."
+    lines = [f"Encontré {len(parts)} opciones en el inventario:"]
+    for p in parts[:3]:
+        stock_txt = f"{p['stock']} en stock" if p["stock"] > 0 else "agotado"
+        shelf = _shelf_text(p)
+        shelf_part = f", {shelf}" if shelf else ""
+        alt_part = f", alt. {p['oem_ref'].split(' / ')[0]}" if p.get("oem_ref") else ""
+        lines.append(
+            f"{p['name']} (código Valery {p['sku']}{alt_part}) a ${p['price']:.2f}, {stock_txt}{shelf_part}."
+        )
+    return " ".join(lines) + sup_suffix, combined_cards
+
+
+def _format_client_line(c: dict[str, Any]) -> str:
+    rif = f" (RIF {c['rif']})" if c.get("rif") else ""
+    phone = f" · Tel: {c['phone']}" if c.get("phone") else ""
+    if c.get("has_credit"):
+        bits = ["CRÉDITO: SÍ"]
+        if c.get("credit_limit", 0) > 0:
+            bits.append(f"límite ${c['credit_limit']:.2f}")
+        if c.get("credit_days", 0) > 0:
+            bits.append(f"{c['credit_days']} días")
+        if c.get("balance", 0) > 0:
+            bits.append(f"saldo pendiente ${c['balance']:.2f}")
+        credit_txt = " — " + ", ".join(bits)
+    else:
+        credit_txt = " — Sin crédito (contado)"
+    return f"{c['name']}{rif}{credit_txt}{phone}"
+
+
+def try_handle_client_query(user_message: str) -> str | None:
+    """Answers questions about Valery clients and who has credit with the store."""
+    norm = _strip_accents(user_message.strip())
+    client_keywords = (
+        "cliente", "clientes", "credito", "creditos", "fiado", "debe ", "deuda", "saldo", "cuentas por cobrar",
     )
+    if not any(kw in norm for kw in client_keywords):
+        return None
+
+    total = database.count_clients()
+    credit_total = database.count_credit_clients()
+    if total == 0:
+        return (
+            "Aún no hay clientes cargados desde Valery. Ve a la pestaña «Clientes y Crédito» en RobotParts PC "
+            "y pulsa «Importar clientes de Valery (.gdk)» para cargar todos los clientes y quiénes tienen crédito."
+        )
+
+    # Check if asking for the general list of clients with credit
+    words = re.findall(r"[a-z0-9]+", norm)
+    non_generic = [
+        w for w in words
+        if len(w) >= 3 and w not in (
+            "que", "cual", "cuales", "quien", "quienes", "tienen", "tiene", "clientes", "cliente",
+            "con", "sin", "credito", "creditos", "nosotros", "lista", "mostrar", "muestrame",
+            "dime", "todos", "todas", "cuantos", "hay", "para", "los", "las", "del", "valery",
+            "tienen", "manejan", "aprobado", "autorizado", "activo", "activos",
+        )
+    ]
+    asks_credit_list = (
+        any(p in norm for p in ("que clientes", "cuales clientes", "quienes tienen credito", "clientes con credito", "clientes a credito", "lista de clientes", "cuantos clientes", "tienen credito"))
+        and len(non_generic) == 0
+    )
+    if asks_credit_list:
+        credit_clients = database.list_clients(only_credit=True, limit=15)
+        if not credit_clients:
+            return f"Hay {total} clientes cargados de Valery, pero ninguno aparece marcado con crédito activo."
+        lines = [f"Tenemos {credit_total} clientes con crédito (de {total} clientes en Valery):"]
+        for c in credit_clients[:10]:
+            lines.append(f"• {_format_client_line(c)}")
+        if credit_total > 10:
+            lines.append(f"...y {credit_total - 10} más (puedes ver la lista completa en la pestaña Clientes y Crédito).")
+        return "\n".join(lines)
+
+    # Specific client lookup
+    only_credit = "con credito" in norm and "tiene credito" not in norm
+    matches = database.search_clients(user_message, only_credit=only_credit, limit=5)
+    if not matches:
+        return (
+            f"No encontré ningún cliente con esa búsqueda entre los {total} clientes de Valery. "
+            "Prueba con el nombre del cliente, código o RIF."
+        )
+    if len(matches) == 1:
+        return _format_client_line(matches[0])
+    lines = [f"Encontré {len(matches)} clientes en Valery:"]
+    for c in matches[:5]:
+        lines.append(f"• {_format_client_line(c)}")
+    return "\n".join(lines)
 
 
 async def generate_employee_reply(
@@ -443,68 +449,55 @@ async def generate_employee_reply(
         reply_text, cmd_parts = command_result
         return reply_text, "training", cmd_parts
 
-    # 2. Gather matching suppliers + build combined visual cards (Valery + Suppliers)
-    all_out_of_stock = not matched_parts or all(p.get("stock", 0) <= 0 for p in matched_parts[:3])
-    sup_limit = 3 if all_out_of_stock else 2
-    sup_matches = suppliers.search_suppliers(user_message, limit=sup_limit) if user_message.strip() else []
-    sup_cards = [_supplier_to_part_card(s) for s in sup_matches]
-    combined_cards = list(matched_parts) + sup_cards
+    # 1b. Check if the user is asking about Valery clients or credit
+    client_reply = try_handle_client_query(user_message)
+    if client_reply is not None:
+        return client_reply, "valery", []
 
-    # Remember active parts/suppliers in this session so follow-up questions keep full context
-    if matched_parts or sup_matches:
-        _session_context[session_id] = {
-            "parts": list(matched_parts),
-            "suppliers": list(sup_matches),
-        }
-        ctx_parts = matched_parts
-        ctx_suppliers = sup_matches
-    else:
-        prev = _session_context.get(session_id, {})
-        ctx_parts = prev.get("parts", [])
-        ctx_suppliers = prev.get("suppliers", [])
+    # 2. If real Valery parts matched, answer with 100% exact Valery prices/stock + supplier cards
+    if matched_parts:
+        reply, cards = _build_valery_exact_reply(matched_parts, user_message=user_message)
+        return reply, "valery", cards
 
-    # 3. Build rich, grounded live context for the active conversational AI (Ollama)
+    # 3. If nothing matched and it's a part lookup (not a greeting/store rule question), check suppliers too
+    if not _is_greeting_or_store_question(user_message):
+        reply, cards = _build_valery_exact_reply([], user_message=user_message)
+        return reply, "valery", cards
+
+    # 4. Greetings & store policy questions -> Ollama using [MEMORIA DE LA TIENDA]
     history = _sessions[session_id]
-    norm_u = _strip_accents(user_message)
-    wants_summary = any(w in norm_u for w in ("almacen", "contad", "cuant", "resumen", "proveedores", "stock", "inventario"))
-    context_sections = [
-        SYSTEM_PROMPT,
-        _format_store_summary(detailed=wants_summary or (not ctx_parts and not ctx_suppliers)),
-    ]
-    if ctx_parts:
-        context_sections.append(_format_inventory_context(ctx_parts))
-    if ctx_suppliers:
-        context_sections.append(_format_suppliers_context(ctx_suppliers))
     knowledge_block = _format_knowledge_context()
-    if knowledge_block:
-        context_sections.append(knowledge_block)
-    system_content = "\n\n".join(context_sections)
 
-    is_online, model_name = await check_ollama_status(use_cache=True)
+    system_content = SYSTEM_PROMPT
+    if knowledge_block:
+        system_content += f"\n\n{knowledge_block}"
+
+    is_online, model_name = await check_ollama_status()
     if not is_online:
-        reply = _build_human_fallback_reply(matched_parts, sup_matches, user_message=user_message)
-        history.append({"role": "user", "content": user_message})
-        history.append({"role": "assistant", "content": reply})
-        _sessions[session_id] = history[-MAX_HISTORY_MESSAGES:]
-        return reply, "valery", combined_cards
+        return (
+            "¡Hola! Soy el asistente de RobotParts Pesados. Pregúntame por cualquier repuesto de camión "
+            "de tu inventario de Valery (código, nombre o marca como Mack, Iveco o Fuller).",
+            "valery",
+            [],
+        )
 
     messages: list[dict[str, str]] = [{"role": "system", "content": system_content}]
     messages.extend(history[-MAX_HISTORY_MESSAGES:])
     messages.append({"role": "user", "content": user_message})
 
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
                 f"{OLLAMA_URL}/api/chat",
                 json={
                     "model": model_name,
                     "messages": messages,
                     "stream": False,
-                    "keep_alive": "20m",
+                    "keep_alive": "15m",
                     "options": {
-                        "temperature": 0.65,
-                        "repeat_penalty": 1.15,
-                        "num_predict": 200,
+                        "temperature": 0.4,
+                        "repeat_penalty": 1.25,
+                        "num_predict": 120,
                         "num_ctx": 2048,
                     },
                 },
@@ -514,13 +507,13 @@ async def generate_employee_reply(
             reply = (data.get("message", {}).get("content") or "").strip()
             mode = "ollama" if reply else "valery"
             if not reply:
-                reply = _build_human_fallback_reply(matched_parts, sup_matches, user_message=user_message)
+                reply = "¡Hola! ¿Qué repuesto de camión buscas hoy en el inventario de Valery?"
     except Exception as exc:
         print(f"[Ollama fallback] {exc!r}")
-        reply = _build_human_fallback_reply(matched_parts, sup_matches, user_message=user_message)
+        reply = "¡Hola! ¿Qué repuesto de camión buscas hoy en el inventario de Valery?"
         mode = "valery"
 
     history.append({"role": "user", "content": user_message})
     history.append({"role": "assistant", "content": reply})
     _sessions[session_id] = history[-MAX_HISTORY_MESSAGES:]
-    return reply, mode, combined_cards
+    return reply, mode, []
