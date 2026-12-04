@@ -486,6 +486,19 @@ class RobotPartsPCApp:
             cursor="hand2",
         ).pack(side=tk.RIGHT, padx=(6, 0))
 
+        tk.Button(
+            toolbar,
+            text="Subir catálogo...",
+            command=self._upload_supplier_dialog,
+            bg="#7C3AED",
+            fg="white",
+            relief=tk.FLAT,
+            padx=12,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
         hint = tk.Label(
             parent,
             text="Suelta listas en cualquier formato con texto (PDF, Word .docx/.doc, Excel .xlsx/.xls, Bloc de notas .txt, .rtf, .odt, .csv, .md, .json, HTML, WhatsApp) en 'datos/proveedores' y pulsa Recargar listas.",
@@ -659,6 +672,53 @@ class RobotPartsPCApp:
             return
         database.delete_knowledge(int(selected[0]))
         self.refresh_knowledge()
+
+    def _upload_supplier_dialog(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="Subir catálogo o lista de proveedor (PDF, Word, Excel, Texto)",
+            filetypes=[
+                ("Todos los catálogos con texto", "*.pdf *.docx *.doc *.xlsx *.xlsm *.xls *.txt *.csv *.tsv *.rtf *.odt *.ods *.html *.htm *.md *.json *.xml"),
+                ("Documentos PDF y Word", "*.pdf *.docx *.doc *.rtf *.odt"),
+                ("Excel y CSV", "*.xlsx *.xlsm *.xls *.csv *.tsv"),
+                ("Archivos de texto", "*.txt *.md *.json *.xml *.log"),
+                ("Todos los archivos", "*.*"),
+            ],
+        )
+        if not path:
+            return
+
+        self.subtitle_var.set(f"Leyendo catálogo '{Path(path).name}'...")
+
+        def worker() -> None:
+            try:
+                res = suppliers.import_supplier_file(path)
+
+                def on_ok() -> None:
+                    self.refresh_suppliers()
+                    count = res.get("file_items_count", 0)
+                    fname = res.get("file_name", Path(path).name)
+                    if count > 0:
+                        messagebox.showinfo(
+                            "Catálogo agregado",
+                            f"Archivo: {fname}\n"
+                            f"Piezas reconocidas y agregadas: {count}\n"
+                            f"Total en proveedores: {res.get('items_count', 0)} piezas ({res.get('suppliers_count', 0)} proveedores).",
+                            parent=self.root,
+                        )
+                    else:
+                        messagebox.showwarning(
+                            "Sin texto reconocible",
+                            f"Se copió '{fname}' a datos/proveedores, pero no se pudieron extraer piezas.\n"
+                            "Si es un PDF escaneado como imagen (sin texto seleccionable), necesita OCR o versión con texto.",
+                            parent=self.root,
+                        )
+
+                self.root.after(0, on_ok)
+            except Exception as exc:
+                self.root.after(0, lambda: messagebox.showerror("Error al subir catálogo", str(exc), parent=self.root))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _import_file_dialog(self) -> None:
         DATA_GDK_DIR.mkdir(parents=True, exist_ok=True)

@@ -69,7 +69,154 @@ def is_readable_text_or_document(path: Path, include_excel: bool = False) -> boo
     return (printable / len(sample)) >= 0.85
 
 
+def _extract_pdf_tables(path: Path) -> list[list[str]]:
+    """Extracts structured table rows across all pages of a PDF using pdfplumber."""
+    try:
+        import pdfplumber
+    except ImportError:
+        return []
+
+    rows: list[list[str]] = []
+    try:
+        with pdfplumber.open(str(path)) as pdf:
+            for page in pdf.pages:
+                tables = page.extract_tables() or []
+                for tbl in tables:
+                    for row in tbl:
+                        if not row:
+                            continue
+                        cleaned = [("" if c is None else str(c).strip()) for c in row]
+                        if any(cleaned):
+                            rows.append(cleaned)
+    except Exception:
+        return []
+    return rows
+
+
+def _extract_docx_tables(path: Path) -> list[list[str]]:
+    rows: list[list[str]] = []
+    try:
+        with zipfile.ZipFile(path) as zf:
+            if "word/document.xml" not in zf.namelist():
+                return []
+            root = ET.fromstring(zf.read("word/document.xml"))
+            for tr in root.iter():
+                if not tr.tag.endswith("}tr"):
+                    continue
+                cells: list[str] = []
+                for tc in tr:
+                    if not tc.tag.endswith("}tc"):
+                        continue
+                    p_texts = [
+                        "".join(t.text or "" for t in p.iter() if t.tag.endswith("}t")).strip()
+                        for p in tc.iter()
+                        if p.tag.endswith("}p")
+                    ]
+                    cells.append("\n".join(pt for pt in p_texts if pt))
+                if any(cells):
+                    rows.append(cells)
+    except Exception:
+        return []
+    return rows
+
+
+def _extract_odf_tables(path: Path) -> list[list[str]]:
+    rows: list[list[str]] = []
+    try:
+        with zipfile.ZipFile(path) as zf:
+            if "content.xml" not in zf.namelist():
+                return []
+            root = ET.fromstring(zf.read("content.xml"))
+            for elem in root.iter():
+                if elem.tag.split("}")[-1] != "table-row":
+                    continue
+                cells: list[str] = []
+                for cell in elem:
+                    if cell.tag.split("}")[-1] in ("table-cell", "covered-table-cell"):
+                        p_texts = [
+                            "".join(p.itertext()).strip()
+                            for p in cell
+                            if p.tag.split("}")[-1] == "p"
+                        ]
+                        cells.append("\n".join(pt for pt in p_texts if pt))
+                if any(cells):
+                    rows.append(cells)
+    except Exception:
+        return []
+    return rows
+
+
+class _HTMLTableParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[list[str]] = []
+        self._in_cell = False
+        self._cur_row: list[str] = []
+        self._cur_cell: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t == "tr":
+            self._cur_row = []
+        elif t in ("td", "th"):
+            self._in_cell = True
+            self._cur_cell = []
+        elif t == "br" and self._in_cell:
+            self._cur_cell.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in ("td", "th") and self._in_cell:
+            self._in_cell = False
+            self._cur_row.append(html.unescape("".join(self._cur_cell)).strip())
+        elif t == "tr" and self._cur_row:
+            if any(self._cur_row):
+                self.rows.append(self._cur_row)
+            self._cur_row = []
+
+    def handle_data(self, data: str) -> None:
+        if self._in_cell:
+            self._cur_cell.append(data)
+
+
+def _extract_html_tables(html_text: str) -> list[list[str]]:
+    parser = _HTMLTableParser()
+    parser.feed(html_text)
+    return parser.rows
+
+
+def extract_tables_from_file(path: Path) -> list[list[str]]:
+    """
+    Extracts structured table rows (preserving multi-line cells) from PDF, Word (.docx/.docm),
+    LibreOffice (.odt/.ods), or HTML (.html/.htm). Returns [] if no tables are found.
+    """
+    ext = path.suffix.lower()
+    if ext == ".pdf":
+        return _extract_pdf_tables(path)
+    if ext in (".docx", ".docm"):
+        return _extract_docx_tables(path)
+    if ext in (".odt", ".ods"):
+        return _extract_odf_tables(path)
+    if ext in (".html", ".htm"):
+        return _extract_html_tables(decode_bytes(path.read_bytes()))
+    return []
+
+
 def _extract_pdf(path: Path) -> str:
+    try:
+        import pdfplumber
+
+        pages: list[str] = []
+        with pdfplumber.open(str(path)) as pdf:
+            for page in pdf.pages:
+                txt = page.extract_text(layout=True) or page.extract_text() or ""
+                if txt.strip():
+                    pages.append(txt)
+        if pages:
+            return "\n".join(pages)
+    except Exception:
+        pass
+
     try:
         from pypdf import PdfReader
 

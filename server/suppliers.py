@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import re
+import shutil
 import sqlite3
 import threading
 import unicodedata
@@ -25,7 +26,7 @@ _sync_lock = threading.Lock()
 _cache_rows: list[dict[str, Any]] | None = None
 _last_folder_sig: tuple[tuple[str, int, int], ...] | None = None
 EXCEL_PARSER_VERSION = "p3"
-TEXT_PARSER_VERSION = "t3"
+TEXT_PARSER_VERSION = "t4"
 
 CODE_HINTS = (
     "codigo", "cod", "sku", "req", "sap", "referencia", "ref", "codigomaterial",
@@ -151,7 +152,7 @@ def _find_header(rows: list[list[Any]]) -> tuple[int, dict[str, int] | None] | N
 
 
 def _find_contact(rows: list[list[Any]]) -> str:
-    pattern = re.compile(r"(?:\+?58[\s\-]?)?0?\d{3}[\s\-]?\d{7}")
+    pattern = re.compile(r"(?<!\d)(?:\+?58[ \-]?)?(?:0?4\d{2}|0?2\d{2})[ \-]?\d{7}(?!\d)")
     for row in rows[:12]:
         for c in row:
             m = pattern.search(_cell_text(c))
@@ -199,38 +200,50 @@ def _map_rows(
     ]
 
     out: list[dict[str, Any]] = []
+    header_norm_set = {c for c in cols if c}
     for row in data_rows:
         def g(i: int | None) -> str:
             if i is None or i >= len(row):
                 return ""
             return _cell_text(row[i])
 
-        name = g(i_name)
-        if i_name2 is not None and g(i_name2):
-            name = f"{name} {g(i_name2)}".strip()
-        if i_app is not None and g(i_app):
-            name = f"{name} ({g(i_app)})".strip()
-        code = g(i_code)
-        if not name and not code:
+        # Skip repeated header rows on later pages of multi-page PDFs/docs
+        row_norm_set = {_norm_col(_cell_text(c)) for c in row if _cell_text(c)}
+        if header_norm_set and len(row_norm_set) >= 2 and row_norm_set == header_norm_set:
             continue
-        if forced and code.upper().startswith("GRUPO"):
+
+        raw_name = g(i_name)
+        name = re.sub(r"\s+", " ", raw_name).strip()
+        if i_name2 is not None and g(i_name2):
+            name = f"{name} {re.sub(r'\\s+', ' ', g(i_name2)).strip()}".strip()
+        if i_app is not None and g(i_app):
+            name = f"{name} ({re.sub(r'\\s+', ' ', g(i_app)).strip()})".strip()
+        raw_code = g(i_code)
+        if not name and not raw_code:
+            continue
+        if forced and raw_code.upper().startswith("GRUPO"):
             continue
         if not name:
-            name = code
+            name = re.sub(r"\s+", " ", raw_code).strip()
+
         codes: list[str] = []
-        for c in [code] + [g(i) for i in extra_idx]:
-            if c and c not in codes:
-                codes.append(c)
+        for raw_c in [raw_code] + [g(i) for i in extra_idx]:
+            if not raw_c:
+                continue
+            for part in re.split(r"[\r\n]+", raw_c):
+                p_clean = re.sub(r"\s+", " ", part).strip()
+                if p_clean and p_clean not in codes:
+                    codes.append(p_clean)
         out.append(
             {
                 "supplier_name": supplier[:100],
                 "code": " / ".join(codes).upper()[:150],
                 "name": name[:200],
-                "brand": g(i_brand)[:80],
+                "brand": re.sub(r"\s+", " ", g(i_brand)).strip()[:80],
                 "price": round(_parse_price(row[i_price]) if (i_price is not None and i_price < len(row)) else 0.0, 2),
                 "contact": contact,
                 "source_file": source_file,
-                "exist": g(i_exist)[:20],
+                "exist": re.sub(r"\s+", " ", g(i_exist)).strip()[:20],
             }
         )
     return out
@@ -536,15 +549,37 @@ def _parse_freeform_text(
 def _read_text_items(path: Path, source_file: str) -> tuple[list[dict[str, Any]], list[str]]:
     """
     Reads ANY document or plain-text file format:
-    PDF, Word (.docx/.doc), RTF, ODT/ODS, PPTX, HTML, JSON, JSONL, XML,
-    CSV/TSV/PSV (with or without headers), or free-form text (Notepad, WhatsApp, etc.).
+    PDF (structured tables + layout text), Word (.docx/.doc), RTF, ODT/ODS, PPTX, HTML,
+    JSON, JSONL, XML, CSV/TSV/PSV (with or without headers), or free-form text (Notepad, WhatsApp, etc.).
     """
+    supplier = _supplier_label_from_path(path)
+
+    # 0. Structured tables first (PDF via pdfplumber, Word .docx, LibreOffice .odt/.ods, HTML)
+    table_rows = text_extractor.extract_tables_from_file(path)
+    if table_rows:
+        found = _find_header(table_rows)
+        if found is not None:
+            h_idx, forced = found
+            contact = _find_contact(table_rows[:h_idx + 1])
+            hdr = [re.sub(r"\s+", " ", c).strip() for c in table_rows[h_idx]]
+            items = _map_rows(hdr, table_rows[h_idx + 1:], supplier, contact, source_file, forced)
+            if items:
+                return items, []
+        contact = _find_contact(table_rows[:8])
+        items = _parse_headerless_delimited(
+            [[re.sub(r"\s+", " ", c).strip() for c in r] for r in table_rows],
+            supplier,
+            contact,
+            source_file,
+        )
+        if items:
+            return items, []
+
     text = text_extractor.extract_text_from_file(path)
     stripped = text.strip()
     if not stripped:
         return [], [source_file]
 
-    supplier = _supplier_label_from_path(path)
     raw_lines = [ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(("#", "//"))]
     contact = _find_contact([[ln] for ln in raw_lines[:15]])
 
@@ -713,6 +748,28 @@ def sync_suppliers_folder() -> dict[str, Any]:
     }
 
 
+def import_supplier_file(src_path: str | Path) -> dict[str, Any]:
+    """
+    Copies any supplier catalog file (PDF, Word, Excel, TXT, CSV, RTF, ODT, HTML, etc.)
+    into datos/proveedores/, syncs immediately, and returns how many items were indexed from it.
+    """
+    src = Path(src_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"No se encontró el archivo: {src}")
+    SUPPLIERS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = SUPPLIERS_DIR / src.name
+    if src.resolve() != dest.resolve():
+        shutil.copy2(src, dest)
+    summary = sync_suppliers_folder()
+    with sqlite3.connect(database.DB_PATH) as conn:
+        file_items = int(
+            conn.execute("SELECT COUNT(*) FROM supplier_items WHERE source_file = ?", (dest.name,)).fetchone()[0]
+        )
+    summary["file_name"] = dest.name
+    summary["file_items_count"] = file_items
+    return summary
+
+
 def start_background_sync() -> None:
     threading.Thread(target=lambda: _safe_sync(), daemon=True).start()
 
@@ -784,17 +841,28 @@ def _load_cache() -> list[dict[str, Any]]:
         conn.row_factory = sqlite3.Row
         rows = [dict(r) for r in conn.execute("SELECT * FROM supplier_items").fetchall()]
     for r in rows:
-        real_codes = [
-            seg.strip()
-            for seg in r["code"].split(" / ")
-            if seg.strip() and " " not in seg.strip() and len(seg.strip()) <= 25
-        ]
+        real_codes: list[str] = []
+        code_set: set[str] = set()
+        for seg in r["code"].split(" / "):
+            s = seg.strip()
+            if not s or len(s) > 28:
+                continue
+            parts = s.split()
+            if len(parts) <= 2:
+                real_codes.append(s)
+                cs = _compact_code(_norm(s))
+                if cs:
+                    code_set.add(cs)
+                for p in parts:
+                    cp = _compact_code(_norm(p))
+                    if len(cp) >= 4 and any(ch.isdigit() for ch in cp):
+                        code_set.add(cp)
         code_n = _norm(" ".join(real_codes))
         name_n = _norm(r["name"])
         brand_n = _norm(r["brand"])
         sup_n = _norm(r["supplier_name"])
         r["_code_n"] = code_n
-        r["_code_set"] = {_compact_code(_norm(seg)) for seg in real_codes if _compact_code(_norm(seg))}
+        r["_code_set"] = code_set
         r["_code_words"] = _words(code_n)
         r["_name_pad"] = f" {name_n} "
         r["_name_w"] = _words(name_n)
