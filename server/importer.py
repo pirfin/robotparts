@@ -250,8 +250,35 @@ def _extract_from_valery_fdb(fdb_path: Path) -> list[dict[str, Any]]:
             if ub_clean and key not in loc_map:
                 loc_map[key] = ub_clean
 
-        # 2b. Alternate / equivalent codes from PRODUCTOS_EQUIVALENTES (if present)
+        # 2b. Alternate / equivalent / search codes from Valery:
+        #     - PRODUCTOS_FACTURABLES (CODIGO_BUSQUEDA -> CODIGO_PRODUCTO) [main Valery alternate codes table!]
+        #     - PRODUCTOS_PROVEEDORES (CODIGO_INTERNO_PROVEEDOR -> PRODUCTO_CODIGO)
+        #     - PRODUCTOS_EQUIVALENTES (if populated)
         alt_codes_map: dict[str, list[str]] = {}
+        try:
+            cur.execute("SELECT CODIGO_PRODUCTO, CODIGO_BUSQUEDA FROM PRODUCTOS_FACTURABLES")
+            for pcod, bcod in cur.fetchall():
+                pkey = str(pcod or "").strip().upper()
+                val = str(bcod or "").strip()
+                if pkey and val and val.upper() != pkey:
+                    bucket = alt_codes_map.setdefault(pkey, [])
+                    if val not in bucket:
+                        bucket.append(val)
+        except Exception:
+            pass
+
+        try:
+            cur.execute("SELECT PRODUCTO_CODIGO, CODIGO_INTERNO_PROVEEDOR FROM PRODUCTOS_PROVEEDORES")
+            for pcod, supcod in cur.fetchall():
+                pkey = str(pcod or "").strip().upper()
+                val = str(supcod or "").strip()
+                if pkey and val and val.upper() != pkey:
+                    bucket = alt_codes_map.setdefault(pkey, [])
+                    if val not in bucket:
+                        bucket.append(val)
+        except Exception:
+            pass
+
         try:
             cur.execute("SELECT * FROM PRODUCTOS_EQUIVALENTES")
             eq_cols = [d[0].strip().upper() for d in (cur.description or [])]
@@ -333,7 +360,7 @@ def _extract_from_valery_fdb(fdb_path: Path) -> list[dict[str, Any]]:
             records.append(
                 {
                     "sku": sku[:64],
-                    "oem_ref": ref[:300],
+                    "oem_ref": ref[:1000],
                     "name": name[:180],
                     "category": category[:80],
                     "brand": brand[:80],
