@@ -332,6 +332,27 @@ def _build_valery_exact_reply(
     all_out_of_stock = all(p.get("stock", 0) <= 0 for p in parts[:3])
     sup_limit = 3 if all_out_of_stock else 2
     sup_matches = suppliers.search_suppliers(user_message, limit=sup_limit) if user_message else []
+    # Cross-reference matched part's alternate codes (oem_ref / shelf_code / sku) in supplier catalogs
+    if len(sup_matches) < sup_limit and parts:
+        seen_sup = {(s.get("supplier_name"), s.get("code"), s.get("name")) for s in sup_matches}
+        alt_queries: list[str] = []
+        for p in parts[:2]:
+            if p.get("oem_ref"):
+                alt_queries.extend(c.strip() for c in re.split(r"[/,;|]+", p["oem_ref"]) if len(c.strip()) >= 3)
+            if p.get("shelf_code") and len(p["shelf_code"].strip()) >= 3:
+                alt_queries.append(p["shelf_code"].strip())
+            if p.get("sku") and len(p["sku"].strip()) >= 3:
+                alt_queries.append(p["sku"].strip())
+        for aq in dict.fromkeys(alt_queries):
+            if len(sup_matches) >= sup_limit:
+                break
+            for s in suppliers.search_suppliers(aq, limit=sup_limit):
+                key = (s.get("supplier_name"), s.get("code"), s.get("name"))
+                if key not in seen_sup:
+                    seen_sup.add(key)
+                    sup_matches.append(s)
+                    if len(sup_matches) >= sup_limit:
+                        break
     sup_cards = [_supplier_to_part_card(s) for s in sup_matches]
     sup_suffix = _format_supplier_options(sup_matches) if (all_out_of_stock and sup_matches) else ""
     combined_cards = list(parts) + sup_cards

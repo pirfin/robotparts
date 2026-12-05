@@ -883,6 +883,10 @@ def search_suppliers(query: str, limit: int = 4) -> list[dict[str, Any]]:
     if not raw_tokens:
         return []
 
+    compact_q = _compact_code(norm_q)
+    compact_q_no0 = compact_q.lstrip("0")
+    q_looks_like_code = len(compact_q) >= 3 and any(c.isdigit() for c in compact_q)
+
     token_syns = slang_glossary.expand_token_synonyms(query, raw_tokens)
     rows = _load_cache()
 
@@ -906,36 +910,50 @@ def search_suppliers(query: str, limit: int = 4) -> list[dict[str, Any]]:
         direct_matched = 0
         is_exact_code = False
 
-        for tok in raw_tokens:
-            tok_pts = 0
-            tok_compact = _compact_code(tok)
-            if _is_code_token(tok):
-                if tok_compact in code_set or tok in code_w:
-                    tok_pts += 40
-                    is_exact_code = True
-                elif any(tok_compact in cs for cs in code_set if len(tok_compact) >= 5):
-                    tok_pts += 22
-            elif tok in code_w:
-                tok_pts += 12
+        if q_looks_like_code:
+            if compact_q in code_set or (len(compact_q_no0) >= 3 and compact_q_no0 in code_set):
+                score += 55
+                is_exact_code = True
+                matched = n_tokens
+                direct_matched = n_tokens
+            elif len(compact_q) >= 4 and any(compact_q in cs for cs in code_set):
+                score += 28
+                is_exact_code = True
+                matched = n_tokens
+                direct_matched = n_tokens
 
-            tok_pts += _word_match_score(tok, name_w, exact_pts=10, prefix_pts=6)
-            tok_pts += _word_match_score(tok, brand_w, exact_pts=5, prefix_pts=3)
-            tok_pts += _word_match_score(tok, sup_w, exact_pts=4, prefix_pts=0)
+        if not is_exact_code:
+            for tok in raw_tokens:
+                tok_pts = 0
+                tok_compact = _compact_code(tok)
+                tok_no0 = tok_compact.lstrip("0")
+                if _is_code_token(tok):
+                    if tok_compact in code_set or (len(tok_no0) >= 3 and tok_no0 in code_set) or tok in code_w:
+                        tok_pts += 40
+                        is_exact_code = True
+                    elif len(tok_compact) >= 4 and any(tok_compact in cs for cs in code_set):
+                        tok_pts += 22
+                elif tok in code_w:
+                    tok_pts += 12
 
-            if tok_pts > 0:
-                direct_matched += 1
-            else:
-                for syn in token_syns.get(tok, ()):
-                    if _phrase_in_text(syn, name_pad, name_w):
-                        tok_pts = 7
-                        break
-                    if _phrase_in_text(syn, brand_pad, brand_w):
-                        tok_pts = 4
-                        break
+                tok_pts += _word_match_score(tok, name_w, exact_pts=10, prefix_pts=6)
+                tok_pts += _word_match_score(tok, brand_w, exact_pts=5, prefix_pts=3)
+                tok_pts += _word_match_score(tok, sup_w, exact_pts=4, prefix_pts=0)
 
-            if tok_pts > 0:
-                score += tok_pts
-                matched += 1
+                if tok_pts > 0:
+                    direct_matched += 1
+                else:
+                    for syn in token_syns.get(tok, ()):
+                        if _phrase_in_text(syn, name_pad, name_w):
+                            tok_pts = 7
+                            break
+                        if _phrase_in_text(syn, brand_pad, brand_w):
+                            tok_pts = 4
+                            break
+
+                if tok_pts > 0:
+                    score += tok_pts
+                    matched += 1
 
         if score == 0:
             continue

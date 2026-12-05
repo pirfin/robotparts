@@ -2122,6 +2122,7 @@ class RobotPartsPCApp:
 
         price_var = tk.StringVar(value=f"{part['price']:.2f}")
         stock_var = tk.StringVar(value=str(part["stock"]))
+        oem_var = tk.StringVar(value=part.get("oem_ref", ""))
         shelf_var = tk.StringVar(value=part.get("shelf", ""))
         shelf_code_var = tk.StringVar(value=part.get("shelf_code", ""))
         shelf_name_var = tk.StringVar(value=part.get("shelf_name", ""))
@@ -2129,6 +2130,7 @@ class RobotPartsPCApp:
         for label, var in [
             ("Precio ($):", price_var),
             ("Stock disponible:", stock_var),
+            ("Códigos alternos:", oem_var),
             ("Estantería (1-27):", shelf_var),
             ("Código de estante:", shelf_code_var),
             ("Nombre en el estante:", shelf_name_var),
@@ -2150,6 +2152,7 @@ class RobotPartsPCApp:
                 {
                     "price": price,
                     "stock": stock,
+                    "oem_ref": oem_var.get().strip(),
                     "shelf": shelf_var.get().strip(),
                     "shelf_code": shelf_code_var.get().strip(),
                     "shelf_name": shelf_name_var.get().strip(),
