@@ -196,6 +196,7 @@ class ChatStateHolder(
                         text = reply.reply,
                         isFromUser = false,
                         parts = reply.parts,
+                        clients = reply.clients,
                         aiMode = reply.aiMode,
                     )
                     _uiState.update {

@@ -563,70 +563,165 @@ class RobotPartsPCApp:
             )
 
     def _build_clients_tab(self, parent: tk.Frame) -> None:
-        toolbar = tk.Frame(parent, bg="#F4F6FA", padx=8, pady=8)
-        toolbar.pack(fill=tk.X)
-
-        tk.Label(
-            toolbar,
-            text="Buscar cliente:",
-            font=("Segoe UI", 10, "bold"),
-            fg="#0F172A",
-            bg="#F4F6FA",
-        ).pack(side=tk.LEFT)
-
-        self.cli_search_var = tk.StringVar()
-        self.cli_search_var.trace_add("write", lambda *_: self.refresh_clients())
-        ttk.Entry(toolbar, textvariable=self.cli_search_var, width=26, font=("Segoe UI", 10)).pack(
-            side=tk.LEFT, padx=(8, 10)
-        )
-
-        self.cli_only_credit_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(
-            toolbar,
-            text="Solo con crédito",
-            variable=self.cli_only_credit_var,
-            command=self.refresh_clients,
-            bg="#F4F6FA",
-            fg="#0F172A",
-            font=("Segoe UI", 9, "bold"),
-            activebackground="#F4F6FA",
-            cursor="hand2",
-        ).pack(side=tk.LEFT, padx=(0, 10))
+        # Row 1: Summary + Action buttons
+        top_bar = tk.Frame(parent, bg="#F4F6FA", padx=8, pady=(8, 4))
+        top_bar.pack(fill=tk.X)
 
         self.cli_summary_var = tk.StringVar(value="0 clientes · 0 con crédito")
         tk.Label(
-            toolbar,
+            top_bar,
             textvariable=self.cli_summary_var,
-            font=("Segoe UI", 9, "bold"),
+            font=("Segoe UI", 10, "bold"),
             fg="#15803D",
             bg="#F4F6FA",
         ).pack(side=tk.LEFT)
 
         tk.Button(
-            toolbar,
-            text="Importar clientes (.gdk / Excel)",
+            top_bar,
+            text="Importar (.gdk)",
             command=self._import_clients_dialog,
             bg="#0F766E",
             fg="white",
             relief=tk.FLAT,
-            padx=12,
+            padx=10,
             pady=6,
             font=("Segoe UI", 9, "bold"),
             cursor="hand2",
         ).pack(side=tk.RIGHT, padx=(6, 0))
 
         tk.Button(
-            toolbar,
+            top_bar,
             text="Editar crédito",
             command=self._edit_selected_client_credit,
             bg="#1565C0",
             fg="white",
             relief=tk.FLAT,
-            padx=12,
+            padx=10,
             pady=6,
             font=("Segoe UI", 9, "bold"),
             cursor="hand2",
         ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        tk.Button(
+            top_bar,
+            text="+ Nota / Piezas",
+            command=self._open_client_notes_dialog,
+            bg="#15803D",
+            fg="white",
+            relief=tk.FLAT,
+            padx=10,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        tk.Button(
+            top_bar,
+            text="+ Nuevo cliente",
+            command=self._new_client_dialog,
+            bg="#7C3AED",
+            fg="white",
+            relief=tk.FLAT,
+            padx=10,
+            pady=6,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        # Row 2: Dedicated Search & Filter bar
+        filter_bar = tk.Frame(parent, bg="white", padx=10, pady=8, highlightbackground="#E2E8F0", highlightthickness=1)
+        filter_bar.pack(fill=tk.X, padx=8, pady=(0, 6))
+
+        tk.Label(
+            filter_bar,
+            text="Buscar:",
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg="white",
+        ).pack(side=tk.LEFT)
+
+        self.cli_search_var = tk.StringVar()
+        self.cli_search_var.trace_add("write", lambda *_: self.refresh_clients())
+        ttk.Entry(filter_bar, textvariable=self.cli_search_var, width=26, font=("Segoe UI", 10)).pack(
+            side=tk.LEFT, padx=(6, 12)
+        )
+
+        tk.Label(filter_bar, text="En:", font=("Segoe UI", 9, "bold"), fg="#475569", bg="white").pack(side=tk.LEFT)
+        self._cli_field_map = {
+            "Todos": "all",
+            "Nombre": "name",
+            "Cédula / RIF": "rif",
+            "Teléfono": "phone",
+            "Código": "code",
+            "Dirección": "address",
+        }
+        self.cli_field_var = tk.StringVar(value="Todos")
+        field_cb = ttk.Combobox(
+            filter_bar,
+            textvariable=self.cli_field_var,
+            values=list(self._cli_field_map.keys()),
+            state="readonly",
+            width=12,
+        )
+        field_cb.pack(side=tk.LEFT, padx=(4, 12))
+        field_cb.bind("<<ComboboxSelected>>", lambda _: self.refresh_clients())
+
+        tk.Label(filter_bar, text="Estado:", font=("Segoe UI", 9, "bold"), fg="#475569", bg="white").pack(side=tk.LEFT)
+        self._cli_status_map = {
+            "Todos": "all",
+            "Con crédito": "credit",
+            "Sin crédito": "no_credit",
+            "Con deuda": "debt",
+            "Sin deuda": "no_debt",
+        }
+        self.cli_status_var = tk.StringVar(value="Todos")
+        status_cb = ttk.Combobox(
+            filter_bar,
+            textvariable=self.cli_status_var,
+            values=list(self._cli_status_map.keys()),
+            state="readonly",
+            width=12,
+        )
+        status_cb.pack(side=tk.LEFT, padx=(4, 12))
+        status_cb.bind("<<ComboboxSelected>>", lambda _: self.refresh_clients())
+
+        tk.Label(filter_bar, text="Ordenar:", font=("Segoe UI", 9, "bold"), fg="#475569", bg="white").pack(side=tk.LEFT)
+        self._cli_sort_map = {
+            "Mayor deuda": "default",
+            "Nombre A-Z": "name",
+            "Fecha deuda": "debt_date",
+            "Mayor límite": "limit",
+        }
+        self.cli_sort_var = tk.StringVar(value="Mayor deuda")
+        sort_cb = ttk.Combobox(
+            filter_bar,
+            textvariable=self.cli_sort_var,
+            values=list(self._cli_sort_map.keys()),
+            state="readonly",
+            width=13,
+        )
+        sort_cb.pack(side=tk.LEFT, padx=(4, 10))
+        sort_cb.bind("<<ComboboxSelected>>", lambda _: self.refresh_clients())
+
+        def clear_filters() -> None:
+            self.cli_search_var.set("")
+            self.cli_field_var.set("Todos")
+            self.cli_status_var.set("Todos")
+            self.cli_sort_var.set("Mayor deuda")
+            self.refresh_clients()
+
+        tk.Button(
+            filter_bar,
+            text="Limpiar",
+            command=clear_filters,
+            bg="#E2E8F0",
+            fg="#0F172A",
+            relief=tk.FLAT,
+            padx=10,
+            pady=4,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT)
 
         hint = tk.Label(
             parent,
@@ -641,7 +736,7 @@ class RobotPartsPCApp:
         table_frame = tk.Frame(parent, bg="white", padx=8, pady=8)
         table_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 8))
 
-        cols = ("code", "name", "rif", "phone", "credit", "limit", "days", "balance")
+        cols = ("code", "name", "rif", "phone", "credit", "limit", "days", "balance", "debt_date")
         self.cli_tree = ttk.Treeview(table_frame, columns=cols, show="headings")
         self.cli_tree.heading("code", text="Código")
         self.cli_tree.heading("name", text="Cliente / Razón Social")
@@ -650,19 +745,21 @@ class RobotPartsPCApp:
         self.cli_tree.heading("credit", text="Crédito")
         self.cli_tree.heading("limit", text="Límite $")
         self.cli_tree.heading("days", text="Días")
-        self.cli_tree.heading("balance", text="Saldo $")
+        self.cli_tree.heading("balance", text="Deuda $")
+        self.cli_tree.heading("debt_date", text="Fecha deuda")
 
-        self.cli_tree.column("code", width=90, anchor="w")
-        self.cli_tree.column("name", width=260, anchor="w")
-        self.cli_tree.column("rif", width=110, anchor="w")
-        self.cli_tree.column("phone", width=130, anchor="w")
-        self.cli_tree.column("credit", width=70, anchor="center")
-        self.cli_tree.column("limit", width=85, anchor="e")
-        self.cli_tree.column("days", width=55, anchor="center")
+        self.cli_tree.column("code", width=85, anchor="w")
+        self.cli_tree.column("name", width=240, anchor="w")
+        self.cli_tree.column("rif", width=105, anchor="w")
+        self.cli_tree.column("phone", width=120, anchor="w")
+        self.cli_tree.column("credit", width=65, anchor="center")
+        self.cli_tree.column("limit", width=80, anchor="e")
+        self.cli_tree.column("days", width=50, anchor="center")
         self.cli_tree.column("balance", width=85, anchor="e")
+        self.cli_tree.column("debt_date", width=115, anchor="center")
 
         self.cli_tree.tag_configure("has_credit", background="#ECFDF5", foreground="#065F46")
-        self.cli_tree.bind("<Double-1>", lambda _: self._edit_selected_client_credit())
+        self.cli_tree.bind("<Double-1>", lambda _: self._open_client_notes_dialog())
 
         vsb = ttk.Scrollbar(table_frame, orient="vertical", command=self.cli_tree.yview)
         self.cli_tree.configure(yscrollcommand=vsb.set)
@@ -673,20 +770,37 @@ class RobotPartsPCApp:
         if not hasattr(self, "cli_tree"):
             return
         q = self.cli_search_var.get().strip() if hasattr(self, "cli_search_var") else ""
-        only_credit = bool(self.cli_only_credit_var.get()) if hasattr(self, "cli_only_credit_var") else False
+        field = self._cli_field_map.get(self.cli_field_var.get(), "all") if hasattr(self, "cli_field_var") else "all"
+        cfilter = self._cli_status_map.get(self.cli_status_var.get(), "all") if hasattr(self, "cli_status_var") else "all"
+        sort_by = self._cli_sort_map.get(self.cli_sort_var.get(), "default") if hasattr(self, "cli_sort_var") else "default"
         items = (
-            database.search_clients(q, only_credit=only_credit, limit=200)
+            database.search_clients(
+                q,
+                credit_filter=cfilter,
+                search_field=field,
+                sort_by=sort_by,
+                limit=200,
+            )
             if q
-            else database.list_clients(only_credit=only_credit, limit=500)
+            else database.list_clients(
+                credit_filter=cfilter,
+                sort_by=sort_by,
+                limit=500,
+            )
         )
         total = database.count_clients()
         credit_total = database.count_credit_clients()
-        self.cli_summary_var.set(f"{total} clientes · {credit_total} con crédito")
+        self.cli_summary_var.set(f"{total} clientes · {credit_total} con crédito · Mostrando {len(items)}")
 
         for row in self.cli_tree.get_children():
             self.cli_tree.delete(row)
         for c in items:
             tag = ("has_credit",) if c["has_credit"] else ()
+            debt_date = (
+                c.get("balance_updated_at") or "Valery"
+                if c["balance"] > 0
+                else "-"
+            )
             self.cli_tree.insert(
                 "",
                 tk.END,
@@ -701,6 +815,7 @@ class RobotPartsPCApp:
                     f"${c['credit_limit']:.2f}" if c["credit_limit"] > 0 else "-",
                     str(c["credit_days"]) if c["credit_days"] > 0 else "-",
                     f"${c['balance']:.2f}" if c["balance"] > 0 else "$0.00",
+                    debt_date,
                 ),
             )
 
@@ -816,6 +931,546 @@ class RobotPartsPCApp:
             font=("Segoe UI", 10, "bold"),
             cursor="hand2",
         ).pack(pady=(12, 0), anchor="e")
+
+    def _new_client_dialog(self) -> None:
+        win = tk.Toplevel(self.root)
+        win.title("Agregar cliente nuevo")
+        win.geometry("440x380")
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.grab_set()
+
+        frm = tk.Frame(win, padx=16, pady=14)
+        frm.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(frm, text="Nuevo cliente", font=("Segoe UI", 11, "bold"), fg="#0F172A").pack(anchor="w", pady=(0, 8))
+
+        def row_entry(label: str, init_val: str = "") -> tuple[tk.StringVar, ttk.Entry]:
+            r = tk.Frame(frm)
+            r.pack(fill=tk.X, pady=4)
+            tk.Label(r, text=label, width=18, anchor="w", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT)
+            v = tk.StringVar(value=init_val)
+            e = ttk.Entry(r, textvariable=v, font=("Segoe UI", 10))
+            e.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            return v, e
+
+        name_var, name_entry = row_entry("Nombre / Razón:*")
+        rif_var, _ = row_entry("Cédula o RIF:")
+        phone_var, _ = row_entry("Teléfono:")
+        addr_var, _ = row_entry("Dirección:")
+
+        has_credit_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(
+            frm,
+            text="Tiene crédito autorizado con nosotros",
+            variable=has_credit_var,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(anchor="w", pady=(8, 4))
+
+        lim_var, _ = row_entry("Límite crédito ($):", "0")
+        days_var, _ = row_entry("Días de crédito:", "0")
+
+        def save_new() -> None:
+            name = name_var.get().strip()
+            if len(name) < 2:
+                messagebox.showerror("Nombre requerido", "Escribe el nombre del cliente.", parent=win)
+                return
+            try:
+                lim = max(0.0, float(lim_var.get().replace(",", ".").strip() or "0"))
+                days = max(0, int(days_var.get().strip() or "0"))
+            except ValueError:
+                messagebox.showerror("Valor inválido", "Límite y días deben ser números válidos.", parent=win)
+                return
+            created = database.create_client(
+                {
+                    "name": name,
+                    "rif": rif_var.get().strip(),
+                    "phone": phone_var.get().strip(),
+                    "address": addr_var.get().strip(),
+                    "has_credit": has_credit_var.get(),
+                    "credit_limit": lim,
+                    "credit_days": days,
+                }
+            )
+            self.refresh_clients()
+            messagebox.showinfo(
+                "Cliente agregado",
+                f"Se registró '{created['name']}' (Código {created['code']}).",
+                parent=self.root,
+            )
+            win.destroy()
+
+        tk.Button(
+            frm,
+            text="Guardar cliente",
+            command=save_new,
+            bg="#7C3AED",
+            fg="white",
+            relief=tk.FLAT,
+            padx=14,
+            pady=7,
+            font=("Segoe UI", 10, "bold"),
+            cursor="hand2",
+        ).pack(pady=(12, 0), anchor="e")
+        name_entry.focus_set()
+
+    def _open_client_notes_dialog(self, client_code: str | None = None) -> None:
+        if client_code:
+            code = client_code
+        else:
+            selected = self.cli_tree.selection()
+            if not selected:
+                messagebox.showinfo(
+                    "Selecciona un cliente",
+                    "Haz clic en un cliente de la lista primero para agregar una nota o ver su deuda.",
+                    parent=self.root,
+                )
+                return
+            code = selected[0]
+        client = database.get_client_by_code(code)
+        if not client:
+            return
+
+        win = tk.Toplevel(self.root)
+        win.title(f"Notas y Deuda — {client['name']}")
+        win.geometry("780x680")
+        win.minsize(700, 580)
+        win.transient(self.root)
+        win.grab_set()
+
+        frm = tk.Frame(win, bg="#F4F6FA", padx=14, pady=10)
+        frm.pack(fill=tk.BOTH, expand=True)
+
+        # Header summary card
+        header = tk.Frame(frm, bg="white", padx=12, pady=8, highlightbackground="#E2E8F0", highlightthickness=1)
+        header.pack(fill=tk.X, pady=(0, 8))
+
+        top_row = tk.Frame(header, bg="white")
+        top_row.pack(fill=tk.X)
+        tk.Label(
+            top_row,
+            text=f"{client['name']} ({client['code']})",
+            font=("Segoe UI", 11, "bold"),
+            fg="#0F172A",
+            bg="white",
+        ).pack(side=tk.LEFT)
+
+        tk.Label(
+            top_row,
+            text="CRÉDITO: SÍ" if client["has_credit"] else "SIN CRÉDITO",
+            font=("Segoe UI", 9, "bold"),
+            fg="#15803D" if client["has_credit"] else "#64748B",
+            bg="#ECFDF5" if client["has_credit"] else "#F1F5F9",
+            padx=8,
+            pady=2,
+        ).pack(side=tk.RIGHT)
+
+        info_bits = []
+        if client["rif"]:
+            info_bits.append(f"RIF: {client['rif']}")
+        if client["phone"]:
+            info_bits.append(f"Tel: {client['phone']}")
+        if client["credit_limit"] > 0:
+            info_bits.append(f"Límite: ${client['credit_limit']:.2f}")
+        if client["credit_days"] > 0:
+            info_bits.append(f"Plazo: {client['credit_days']} días")
+        if info_bits:
+            tk.Label(header, text="  ·  ".join(info_bits), font=("Segoe UI", 9), fg="#475569", bg="white").pack(anchor="w", pady=(2, 2))
+
+        if client["address"]:
+            tk.Label(header, text=f"Dirección: {client['address']}", font=("Segoe UI", 8), fg="#64748B", bg="white").pack(anchor="w")
+
+        def _fmt_debt(c: dict[str, Any]) -> str:
+            if c["balance"] > 0:
+                d = c.get("balance_updated_at") or "Saldo inicial Valery"
+                return f"Deuda actual: ${c['balance']:.2f}   ·   Fecha deuda: {d}"
+            return "Deuda actual: $0.00"
+
+        balance_var = tk.StringVar(value=_fmt_debt(client))
+        balance_lbl = tk.Label(
+            header,
+            textvariable=balance_var,
+            font=("Segoe UI", 11, "bold"),
+            fg="#B91C1C" if client["balance"] > 0 else "#15803D",
+            bg="white",
+        )
+        balance_lbl.pack(anchor="w", pady=(2, 0))
+
+        # Form card
+        form = tk.Frame(frm, bg="white", padx=12, pady=10, highlightbackground="#E2E8F0", highlightthickness=1)
+        form.pack(fill=tk.X, pady=(0, 8))
+
+        type_var = tk.StringVar(value="charge")
+        type_row = tk.Frame(form, bg="white")
+        type_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(type_row, text="Movimiento:", font=("Segoe UI", 9, "bold"), bg="white", fg="#0F172A").pack(side=tk.LEFT, padx=(0, 8))
+
+        charge_panel = tk.Frame(form, bg="white")
+        payment_panel = tk.Frame(form, bg="white")
+
+        def toggle_mode() -> None:
+            if type_var.get() == "charge":
+                payment_panel.pack_forget()
+                charge_panel.pack(fill=tk.X)
+                save_btn.configure(text="+ Guardar nota y sumar a la deuda", bg="#15803D")
+            else:
+                charge_panel.pack_forget()
+                payment_panel.pack(fill=tk.X)
+                save_btn.configure(text="- Registrar abono / pago", bg="#1565C0")
+
+        tk.Radiobutton(
+            type_row,
+            text="Nota de piezas (+ suma a deuda)",
+            variable=type_var,
+            value="charge",
+            command=toggle_mode,
+            bg="white",
+            font=("Segoe UI", 9, "bold"),
+            fg="#B91C1C",
+            activebackground="white",
+        ).pack(side=tk.LEFT, padx=(0, 14))
+        tk.Radiobutton(
+            type_row,
+            text="Abono / Pago (- resta de deuda)",
+            variable=type_var,
+            value="payment",
+            command=toggle_mode,
+            bg="white",
+            font=("Segoe UI", 9, "bold"),
+            fg="#15803D",
+            activebackground="white",
+        ).pack(side=tk.LEFT)
+
+        # --- CHARGE PANEL (Search part + qty + manual price) ---
+        search_results_data: list[dict[str, Any]] = []
+        selected_part: dict[str, Any] = {}
+        draft_items: list[dict[str, Any]] = []
+
+        psearch_row = tk.Frame(charge_panel, bg="white")
+        psearch_row.pack(fill=tk.X, pady=(0, 4))
+        tk.Label(psearch_row, text="Buscar pieza:", font=("Segoe UI", 9, "bold"), bg="white").pack(side=tk.LEFT)
+        part_q_var = tk.StringVar()
+        part_q_entry = ttk.Entry(psearch_row, textvariable=part_q_var, width=32, font=("Segoe UI", 10))
+        part_q_entry.pack(side=tk.LEFT, padx=(6, 6), fill=tk.X, expand=True)
+
+        results_lb = tk.Listbox(charge_panel, height=4, font=("Segoe UI", 9), activestyle="dotbox")
+        results_lb.pack(fill=tk.X, pady=(0, 6))
+
+        selected_lbl_var = tk.StringVar(value="Pieza seleccionada: (busca y haz clic en una pieza arriba)")
+        tk.Label(charge_panel, textvariable=selected_lbl_var, font=("Segoe UI", 9, "bold"), fg="#1565C0", bg="white").pack(anchor="w", pady=(0, 4))
+
+        def do_part_search(*_: Any) -> None:
+            q = part_q_var.get().strip()
+            results_lb.delete(0, tk.END)
+            search_results_data.clear()
+            if not q:
+                return
+            found = database.search_parts(q, limit=12)
+            for p in found:
+                search_results_data.append(p)
+                results_lb.insert(tk.END, f"{p['sku']} — {p['name']}  (Stock: {p['stock']})")
+
+        part_q_var.trace_add("write", do_part_search)
+
+        def on_pick_part(_evt: Any = None) -> None:
+            sel = results_lb.curselection()
+            if not sel:
+                return
+            idx = sel[0]
+            if idx < len(search_results_data):
+                p = search_results_data[idx]
+                selected_part.clear()
+                selected_part.update(p)
+                selected_lbl_var.set(f"Pieza seleccionada: {p['name']} ({p['sku']})")
+                unit_price_entry.focus_set()
+
+        results_lb.bind("<<ListboxSelect>>", on_pick_part)
+
+        qty_price_row = tk.Frame(charge_panel, bg="white")
+        qty_price_row.pack(fill=tk.X, pady=(0, 6))
+        tk.Label(qty_price_row, text="Cantidad:", font=("Segoe UI", 9, "bold"), bg="white").pack(side=tk.LEFT)
+        qty_var = tk.StringVar(value="1")
+        ttk.Entry(qty_price_row, textvariable=qty_var, width=7, font=("Segoe UI", 10)).pack(side=tk.LEFT, padx=(6, 12))
+
+        tk.Label(qty_price_row, text="Precio c/u ($):", font=("Segoe UI", 9, "bold"), bg="white").pack(side=tk.LEFT)
+        unit_price_var = tk.StringVar(value="")
+        unit_price_entry = ttk.Entry(qty_price_row, textvariable=unit_price_var, width=12, font=("Segoe UI", 10))
+        unit_price_entry.pack(side=tk.LEFT, padx=(6, 12))
+
+        draft_lb = tk.Listbox(charge_panel, height=3, font=("Segoe UI", 9))
+        draft_total_var = tk.StringVar(value="Total de esta nota: $0.00")
+
+        def refresh_draft() -> None:
+            draft_lb.delete(0, tk.END)
+            total = 0.0
+            for it in draft_items:
+                sub = round(it["qty"] * it["unit_price"], 2)
+                total += sub
+                draft_lb.insert(tk.END, f"{it['qty']}x {it['name']} (${it['unit_price']:.2f} c/u) = ${sub:.2f}")
+            draft_total_var.set(f"Total de esta nota: ${total:.2f}")
+
+        def add_draft_item() -> bool:
+            if not selected_part:
+                messagebox.showwarning("Elige una pieza", "Busca y selecciona una pieza de la lista primero.", parent=win)
+                return False
+            try:
+                qty = int(qty_var.get().strip())
+                if qty < 1:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Cantidad inválida", "La cantidad debe ser un número entero mayor o igual a 1.", parent=win)
+                return False
+            try:
+                price = float(unit_price_var.get().replace(",", ".").strip())
+                if price <= 0:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Precio inválido", "Escribe el precio unitario de la pieza (mayor a 0).", parent=win)
+                return False
+            draft_items.append(
+                {
+                    "sku": selected_part.get("sku", ""),
+                    "name": selected_part.get("name", ""),
+                    "qty": qty,
+                    "unit_price": round(price, 2),
+                }
+            )
+            selected_part.clear()
+            selected_lbl_var.set("Pieza seleccionada: (busca otra pieza o guarda la nota)")
+            qty_var.set("1")
+            unit_price_var.set("")
+            part_q_var.set("")
+            refresh_draft()
+            part_q_entry.focus_set()
+            return True
+
+        tk.Button(
+            qty_price_row,
+            text="+ Agregar pieza",
+            command=add_draft_item,
+            bg="#0F766E",
+            fg="white",
+            relief=tk.FLAT,
+            padx=10,
+            pady=4,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.LEFT)
+
+        def remove_draft_item() -> None:
+            sel = draft_lb.curselection()
+            if sel:
+                draft_items.pop(sel[0])
+                refresh_draft()
+
+        tk.Button(
+            qty_price_row,
+            text="Quitar",
+            command=remove_draft_item,
+            bg="#E2E8F0",
+            fg="#0F172A",
+            relief=tk.FLAT,
+            padx=8,
+            pady=4,
+            font=("Segoe UI", 8, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT)
+
+        draft_lb.pack(fill=tk.X, pady=(0, 4))
+        tk.Label(charge_panel, textvariable=draft_total_var, font=("Segoe UI", 10, "bold"), fg="#B91C1C", bg="white").pack(anchor="e")
+
+        # --- PAYMENT PANEL ---
+        pay_row = tk.Frame(payment_panel, bg="white")
+        pay_row.pack(fill=tk.X, pady=4)
+        tk.Label(pay_row, text="Monto abono ($):", font=("Segoe UI", 9, "bold"), bg="white").pack(side=tk.LEFT)
+        pay_amount_var = tk.StringVar()
+        ttk.Entry(pay_row, textvariable=pay_amount_var, width=14, font=("Segoe UI", 10)).pack(side=tk.LEFT, padx=(6, 14))
+        tk.Label(pay_row, text="Observación:", font=("Segoe UI", 9), bg="white").pack(side=tk.LEFT)
+        pay_desc_var = tk.StringVar()
+        ttk.Entry(pay_row, textvariable=pay_desc_var, font=("Segoe UI", 10)).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 0))
+
+        charge_panel.pack(fill=tk.X)
+
+        if not client["has_credit"]:
+            tk.Label(
+                form,
+                text="Aviso: Este cliente no tiene crédito habilitado. Actívalo en «Editar crédito» para sumarle notas.",
+                font=("Segoe UI", 9, "bold"),
+                fg="#B45309",
+                bg="white",
+            ).pack(anchor="w", pady=(4, 2))
+
+        # History table
+        hist_frame = tk.Frame(frm, bg="white", padx=8, pady=8, highlightbackground="#E2E8F0", highlightthickness=1)
+        hist_frame.pack(fill=tk.BOTH, expand=True)
+
+        tk.Label(
+            hist_frame,
+            text="Historial de notas y abonos (con fecha automática):",
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg="white",
+        ).pack(anchor="w", pady=(0, 4))
+
+        cols = ("date", "type", "desc", "amount", "by")
+        notes_tree = ttk.Treeview(hist_frame, columns=cols, show="headings", height=6)
+        notes_tree.heading("date", text="Fecha")
+        notes_tree.heading("type", text="Tipo")
+        notes_tree.heading("desc", text="Piezas / Detalle")
+        notes_tree.heading("amount", text="Total")
+        notes_tree.heading("by", text="Origen")
+
+        notes_tree.column("date", width=115, anchor="w")
+        notes_tree.column("type", width=95, anchor="center")
+        notes_tree.column("desc", width=340, anchor="w")
+        notes_tree.column("amount", width=85, anchor="e")
+        notes_tree.column("by", width=65, anchor="center")
+
+        notes_tree.tag_configure("charge", foreground="#B91C1C")
+        notes_tree.tag_configure("payment", foreground="#15803D")
+
+        vsb = ttk.Scrollbar(hist_frame, orient="vertical", command=notes_tree.yview)
+        notes_tree.configure(yscrollcommand=vsb.set)
+        notes_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y)
+
+        def refresh_notes() -> None:
+            fresh = database.get_client_by_code(code)
+            if fresh:
+                balance_var.set(_fmt_debt(fresh))
+                balance_lbl.configure(fg="#B91C1C" if fresh["balance"] > 0 else "#15803D")
+            for r in notes_tree.get_children():
+                notes_tree.delete(r)
+            for n in database.list_client_credit_notes(code):
+                is_charge = n["note_type"] != "payment"
+                sign = "+" if is_charge else "-"
+                label = "Nota" if is_charge else "Abono"
+                origin = "Teléfono" if n["created_by"] == "phone" else "PC"
+                notes_tree.insert(
+                    "",
+                    tk.END,
+                    iid=str(n["id"]),
+                    tags=("charge" if is_charge else "payment",),
+                    values=(
+                        n["created_at"],
+                        label,
+                        n["description"] or "-",
+                        f"{sign}${n['amount']:.2f}",
+                        origin,
+                    ),
+                )
+
+        def submit_note() -> None:
+            fresh = database.get_client_by_code(code)
+            ntype = type_var.get()
+            if ntype == "charge":
+                if fresh and not fresh["has_credit"]:
+                    messagebox.showwarning(
+                        "Cliente sin crédito",
+                        "Este cliente no tiene crédito habilitado. Habilítale el crédito primero en «Editar crédito».",
+                        parent=win,
+                    )
+                    return
+                # If user selected a piece and typed a price without pressing '+ Agregar pieza', include it automatically
+                if selected_part and unit_price_var.get().strip():
+                    if not add_draft_item():
+                        return
+                if not draft_items:
+                    messagebox.showwarning(
+                        "Agrega al menos una pieza",
+                        "Busca una pieza, escribe cantidad y precio, y agrégala a la nota.",
+                        parent=win,
+                    )
+                    return
+                database.add_client_credit_note(
+                    client_code=code,
+                    note_type="charge",
+                    created_by="pc",
+                    items=list(draft_items),
+                )
+                draft_items.clear()
+                refresh_draft()
+            else:
+                try:
+                    amt = float(pay_amount_var.get().replace(",", ".").strip())
+                    if amt <= 0:
+                        raise ValueError
+                except ValueError:
+                    messagebox.showerror("Monto inválido", "Escribe un monto de abono válido mayor a 0.", parent=win)
+                    return
+                database.add_client_credit_note(
+                    client_code=code,
+                    amount=amt,
+                    description=pay_desc_var.get().strip(),
+                    note_type="payment",
+                    created_by="pc",
+                )
+                pay_amount_var.set("")
+                pay_desc_var.set("")
+
+            refresh_notes()
+            self.refresh_clients()
+
+        save_btn = tk.Button(
+            form,
+            text="+ Guardar nota y sumar a la deuda",
+            command=submit_note,
+            bg="#15803D",
+            fg="white",
+            relief=tk.FLAT,
+            padx=14,
+            pady=7,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        save_btn.pack(anchor="e", pady=(6, 0))
+
+        bottom_bar = tk.Frame(frm, bg="#F4F6FA", pady=6)
+        bottom_bar.pack(fill=tk.X)
+
+        def delete_selected_note() -> None:
+            sel = notes_tree.selection()
+            if not sel:
+                messagebox.showinfo("Selecciona una nota", "Haz clic en una nota del historial para eliminarla.", parent=win)
+                return
+            if not messagebox.askyesno(
+                "Eliminar nota",
+                "¿Eliminar esta nota y revertir su monto en la deuda del cliente?",
+                parent=win,
+            ):
+                return
+            database.delete_client_credit_note(int(sel[0]))
+            refresh_notes()
+            self.refresh_clients()
+
+        tk.Button(
+            bottom_bar,
+            text="Eliminar nota seleccionada",
+            command=delete_selected_note,
+            bg="#DC2626",
+            fg="white",
+            relief=tk.FLAT,
+            padx=10,
+            pady=5,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.LEFT)
+
+        tk.Button(
+            bottom_bar,
+            text="Cerrar",
+            command=win.destroy,
+            bg="#64748B",
+            fg="white",
+            relief=tk.FLAT,
+            padx=14,
+            pady=5,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        ).pack(side=tk.RIGHT)
+
+        refresh_notes()
+        part_q_entry.focus_set()
 
     def _build_memory_tab(self, parent: tk.Frame) -> None:
         folders_bar = tk.Frame(parent, bg="white", padx=14, pady=10)
@@ -1186,10 +1841,122 @@ class RobotPartsPCApp:
 
         return outer
 
-    def _append_bot_message(self, text: str, parts: list[dict] | None = None) -> None:
+    def _create_chat_client_card(self, c: dict[str, Any]) -> tk.Frame:
+        has_credit = bool(c.get("has_credit"))
+        bg = "#F5F3FF"
+        border = "#C4B5FD"
+        outer = tk.Frame(
+            self.chat_text,
+            bg=bg,
+            highlightbackground=border,
+            highlightthickness=1,
+            padx=10,
+            pady=7,
+        )
+        top = tk.Frame(outer, bg=bg)
+        top.pack(fill=tk.X)
+        tk.Label(
+            top,
+            text="CLIENTE",
+            font=("Segoe UI", 8, "bold"),
+            fg="white",
+            bg="#7C3AED",
+            padx=6,
+            pady=1,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Label(
+            top,
+            text=c.get("name", ""),
+            font=("Segoe UI", 9, "bold"),
+            fg="#0F172A",
+            bg=bg,
+            wraplength=360,
+            justify=tk.LEFT,
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Label(
+            top,
+            text="CRÉDITO: SÍ" if has_credit else "CONTADO",
+            font=("Segoe UI", 8, "bold"),
+            fg="#15803D" if has_credit else "#64748B",
+            bg="#DCFCE7" if has_credit else "#E2E8F0",
+            padx=6,
+            pady=1,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        mid = tk.Frame(outer, bg=bg)
+        mid.pack(fill=tk.X, pady=(4, 2))
+        bal = float(c.get("balance") or 0.0)
+        bal_date = c.get("balance_updated_at") or ("Valery" if bal > 0 else "")
+        debt_txt = f"Deuda: ${bal:.2f}" + (f" ({bal_date})" if bal_date else "")
+        tk.Label(
+            mid,
+            text=debt_txt,
+            font=("Segoe UI", 9, "bold"),
+            fg="#B91C1C" if bal > 0 else "#15803D",
+            bg=bg,
+        ).pack(side=tk.LEFT)
+
+        extra = []
+        if float(c.get("credit_limit") or 0.0) > 0:
+            extra.append(f"Límite ${float(c['credit_limit']):.2f}")
+        if int(c.get("credit_days") or 0) > 0:
+            extra.append(f"{int(c['credit_days'])} días")
+        if extra:
+            tk.Label(
+                mid,
+                text="  ·  " + " · ".join(extra),
+                font=("Segoe UI", 8),
+                fg="#475569",
+                bg=bg,
+            ).pack(side=tk.LEFT)
+
+        meta = []
+        if c.get("rif"):
+            meta.append(f"RIF/CI: {c['rif']}")
+        if c.get("phone"):
+            meta.append(f"Tel: {c['phone']}")
+        if c.get("address"):
+            meta.append(c["address"])
+        if meta:
+            tk.Label(
+                outer,
+                text=" · ".join(meta),
+                font=("Segoe UI", 8),
+                fg="#475569",
+                bg=bg,
+                wraplength=460,
+                justify=tk.LEFT,
+            ).pack(anchor="w")
+
+        tk.Button(
+            outer,
+            text="Ver notas / sumar a deuda",
+            command=lambda code=c["code"]: self._open_client_notes_dialog(client_code=code),
+            bg="#7C3AED",
+            fg="white",
+            relief=tk.FLAT,
+            padx=8,
+            pady=3,
+            font=("Segoe UI", 8, "bold"),
+            cursor="hand2",
+        ).pack(anchor="e", pady=(4, 0))
+        return outer
+
+    def _append_bot_message(
+        self,
+        text: str,
+        parts: list[dict] | None = None,
+        clients: list[dict] | None = None,
+    ) -> None:
         self.chat_text.configure(state=tk.NORMAL)
         self.chat_text.insert(tk.END, "Empleado IA: ", "bot_label")
         self.chat_text.insert(tk.END, f"{text}\n")
+        if clients:
+            for c in clients:
+                card = self._create_chat_client_card(c)
+                self.chat_text.insert(tk.END, "  ")
+                self.chat_text.window_create(tk.END, window=card, pady=3)
+                self.chat_text.insert(tk.END, "\n")
         if parts:
             for p in parts:
                 card = self._create_chat_part_card(p)
@@ -1216,16 +1983,17 @@ class RobotPartsPCApp:
         def worker() -> None:
             try:
                 parts = database.search_parts(text, limit=3)
-                reply, mode, final_parts = asyncio.run(
+                reply, mode, final_parts, final_clients = asyncio.run(
                     ai_employee.generate_employee_reply("pc-desktop", text, parts)
                 )
             except Exception as exc:
                 final_parts = []
+                final_clients = []
                 mode = "error"
                 reply = f"Ocurrió un error al consultar el inventario: {exc}"
 
             def done() -> None:
-                self._append_bot_message(reply, final_parts)
+                self._append_bot_message(reply, final_parts, final_clients)
                 if mode == "training":
                     self.refresh_inventory()
                     self.refresh_knowledge()

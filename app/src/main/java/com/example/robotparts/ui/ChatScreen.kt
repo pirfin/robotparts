@@ -61,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.robotparts.data.ChatMessage
+import com.example.robotparts.data.ClientItem
 import com.example.robotparts.data.HealthStatus
 import com.example.robotparts.data.PartItem
 import com.example.robotparts.data.ServerConfig
@@ -75,7 +76,7 @@ private val QUICK_PROMPTS = listOf(
     "Cámara de freno 30/30",
     "Bolsa de aire Freightliner",
     "Alternador 24V",
-    "¿Qué inventario manejan?",
+    "¿Qué clientes tienen crédito?",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +92,8 @@ fun ChatScreen(
     onResetChatClick: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenWarehouse: () -> Unit,
+    onOpenClients: () -> Unit,
+    onClientCardClick: (ClientItem) -> Unit,
     onCloseSettings: () -> Unit,
     onAutoConnect: () -> Unit,
     onTestConnection: (String) -> Unit,
@@ -145,7 +148,16 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    TextButton(onClick = onOpenWarehouse) {
+                    TextButton(
+                        onClick = onOpenClients,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Text("Clientes", fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(
+                        onClick = onOpenWarehouse,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
                         Text("Almacén", fontWeight = FontWeight.Bold)
                     }
                     IconButton(onClick = onToggleVoiceOutput) {
@@ -274,7 +286,10 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(state.messages, key = { it.id }) { msg ->
-                    ChatMessageItem(message = msg)
+                    ChatMessageItem(
+                        message = msg,
+                        onClientCardClick = onClientCardClick,
+                    )
                 }
 
                 if (state.isLoading) {
@@ -388,7 +403,10 @@ private fun VoiceBanner(
 }
 
 @Composable
-private fun ChatMessageItem(message: ChatMessage) {
+private fun ChatMessageItem(
+    message: ChatMessage,
+    onClientCardClick: (ClientItem) -> Unit,
+) {
     val alignment = if (message.isFromUser) Alignment.End else Alignment.Start
     val bubbleColor = when {
         message.isFromUser -> MaterialTheme.colorScheme.primary
@@ -426,6 +444,21 @@ private fun ChatMessageItem(message: ChatMessage) {
             }
         }
 
+        if (message.clients.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(0.95f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                message.clients.forEach { client ->
+                    ChatClientCard(
+                        client = client,
+                        onClick = { onClientCardClick(client) },
+                    )
+                }
+            }
+        }
+
         if (message.parts.isNotEmpty()) {
             Spacer(modifier = Modifier.height(8.dp))
             Column(
@@ -436,6 +469,133 @@ private fun ChatMessageItem(message: ChatMessage) {
                     PartCard(part = part)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ChatClientCard(
+    client: ClientItem,
+    onClick: () -> Unit,
+) {
+    val badgeBg = if (client.hasCredit) StockGreenContainer else Color.Gray.copy(alpha = 0.16f)
+    val badgeFg = if (client.hasCredit) StockGreen else MaterialTheme.colorScheme.onSurfaceVariant
+    val accentBg = Color(0xFF7C3AED)
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = accentBg,
+                ) {
+                    Text(
+                        text = "CLIENTE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = badgeBg,
+                ) {
+                    Text(
+                        text = if (client.hasCredit) "CRÉDITO: SÍ" else "CONTADO",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = client.name.ifBlank { "Sin nombre" },
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Deuda: $${String.format(Locale.US, "%.2f", client.balance)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (client.balance > 0.0) StockRed else StockGreen,
+                )
+                if (client.creditLimit > 0.0) {
+                    Text(
+                        text = "Límite: $${String.format(Locale.US, "%.2f", client.creditLimit)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                if (client.creditDays > 0) {
+                    Text(
+                        text = "${client.creditDays} días",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (client.balance > 0.0) {
+                val dateLabel = client.balanceUpdatedAt.ifBlank { "Saldo inicial Valery" }
+                Text(
+                    text = "Fecha deuda: $dateLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StockRed,
+                )
+            }
+
+            val meta = buildList {
+                if (client.rif.isNotBlank()) add("RIF/CI: ${client.rif}")
+                if (client.phone.isNotBlank()) add("Tel: ${client.phone}")
+            }
+            if (meta.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = meta.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (client.address.isNotBlank()) {
+                Text(
+                    text = client.address,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Toca para ver sus notas y sumar a deuda →",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = accentBg,
+            )
         }
     }
 }

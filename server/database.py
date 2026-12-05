@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import unicodedata
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -322,6 +324,29 @@ def init_db() -> None:
             )
             """
         )
+        client_cols = {r[1] for r in conn.execute("PRAGMA table_info(clients)").fetchall()}
+        if "balance_updated_at" not in client_cols:
+            conn.execute("ALTER TABLE clients ADD COLUMN balance_updated_at TEXT NOT NULL DEFAULT ''")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS client_credit_notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_code TEXT NOT NULL,
+                note_type TEXT NOT NULL DEFAULT 'charge',
+                amount REAL NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                invoice_ref TEXT NOT NULL DEFAULT '',
+                created_by TEXT NOT NULL DEFAULT 'pc',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_credit_notes_client ON client_credit_notes(client_code)"
+        )
+        note_cols = {r[1] for r in conn.execute("PRAGMA table_info(client_credit_notes)").fetchall()}
+        if "items_json" not in note_cols:
+            conn.execute("ALTER TABLE client_credit_notes ADD COLUMN items_json TEXT NOT NULL DEFAULT '[]'")
         count = conn.execute("SELECT COUNT(*) FROM parts").fetchone()[0]
         if count == 0:
             conn.executemany(
@@ -774,6 +799,7 @@ def delete_knowledge(note_id: int) -> bool:
 # --- Clients & Credit (Valery CLIENTES) ---
 
 def _client_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    keys = row.keys()
     return {
         "id": int(row["id"]),
         "code": str(row["code"]),
@@ -786,6 +812,7 @@ def _client_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "credit_limit": float(row["credit_limit"]),
         "credit_days": int(row["credit_days"]),
         "balance": float(row["balance"]),
+        "balance_updated_at": str(row["balance_updated_at"]) if "balance_updated_at" in keys else "",
         "status": str(row["status"]),
         "notes": str(row["notes"]),
     }
@@ -809,14 +836,42 @@ def get_client_by_code(code: str) -> dict[str, Any] | None:
         return _client_row_to_dict(row) if row else None
 
 
-def list_clients(only_credit: bool = False, limit: int = 500) -> list[dict[str, Any]]:
+def _clients_order_clause(sort_by: str) -> str:
+    s = (sort_by or "default").strip().lower()
+    if s == "name":
+        return "ORDER BY UPPER(name) ASC"
+    if s == "debt_date":
+        return "ORDER BY CASE WHEN TRIM(balance_updated_at) != '' THEN 0 ELSE 1 END, balance_updated_at DESC, balance DESC, name"
+    if s == "limit":
+        return "ORDER BY credit_limit DESC, has_credit DESC, name"
+    return "ORDER BY has_credit DESC, balance DESC, credit_limit DESC, name"
+
+
+def list_clients(
+    only_credit: bool = False,
+    only_debt: bool = False,
+    credit_filter: str = "all",
+    sort_by: str = "default",
+    limit: int = 500,
+) -> list[dict[str, Any]]:
     with _get_connection() as conn:
-        where = "WHERE has_credit = 1" if only_credit else ""
+        clauses: list[str] = []
+        cf = (credit_filter or "all").strip().lower()
+        if only_credit or cf == "credit":
+            clauses.append("has_credit = 1")
+        elif cf == "no_credit":
+            clauses.append("has_credit = 0")
+        if only_debt or cf == "debt":
+            clauses.append("balance > 0")
+        elif cf == "no_debt":
+            clauses.append("balance <= 0")
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        order = _clients_order_clause(sort_by)
         rows = conn.execute(
             f"""
             SELECT * FROM clients
             {where}
-            ORDER BY has_credit DESC, balance DESC, credit_limit DESC, name
+            {order}
             LIMIT ?
             """,
             (limit,),
@@ -824,21 +879,51 @@ def list_clients(only_credit: bool = False, limit: int = 500) -> list[dict[str, 
         return [_client_row_to_dict(r) for r in rows]
 
 
-def search_clients(query: str, only_credit: bool = False, limit: int = 50) -> list[dict[str, Any]]:
+def search_clients(
+    query: str,
+    only_credit: bool = False,
+    only_debt: bool = False,
+    credit_filter: str = "all",
+    search_field: str = "all",
+    sort_by: str = "default",
+    limit: int = 50,
+) -> list[dict[str, Any]]:
     norm_q = _normalize(query).strip()
     if not norm_q:
-        return list_clients(only_credit=only_credit, limit=limit)
+        return list_clients(
+            only_credit=only_credit,
+            only_debt=only_debt,
+            credit_filter=credit_filter,
+            sort_by=sort_by,
+            limit=limit,
+        )
 
+    sf = (search_field or "all").strip().lower()
     client_stop = STOP_WORDS | {
         "cliente", "clientes", "credito", "creditos", "fiado", "debe", "deuda", "saldo",
         "limite", "dias", "quien", "quienes", "cual", "cuales", "nosotros", "con", "sin",
         "revisa", "dime", "busca", "buscar", "rif", "senor", "sr", "empresa", "compania",
     }
-    tokens = list(dict.fromkeys(t for t in norm_q.split() if len(t) >= 2 and t not in client_stop))
+    if sf == "all":
+        tokens = list(dict.fromkeys(t for t in norm_q.split() if len(t) >= 2 and t not in client_stop))
+    else:
+        tokens = list(dict.fromkeys(t for t in norm_q.split() if len(t) >= 1))
     if not tokens:
-        return list_clients(only_credit=only_credit, limit=limit)
+        return list_clients(
+            only_credit=only_credit,
+            only_debt=only_debt,
+            credit_filter=credit_filter,
+            sort_by=sort_by,
+            limit=limit,
+        )
 
-    all_clients = list_clients(only_credit=only_credit, limit=5000)
+    all_clients = list_clients(
+        only_credit=only_credit,
+        only_debt=only_debt,
+        credit_filter=credit_filter,
+        sort_by=sort_by,
+        limit=5000,
+    )
     compact_q = _compact_code(norm_q)
     scored: list[tuple[int, dict[str, Any]]] = []
     for cl in all_clients:
@@ -847,31 +932,48 @@ def search_clients(query: str, only_credit: bool = False, limit: int = 50) -> li
         name_n = _normalize(cl["name"]).strip()
         phone_n = _normalize(cl["phone"]).strip()
         contact_n = _normalize(cl["contact"]).strip()
+        addr_n = _normalize(cl["address"]).strip()
 
         code_c = _compact_code(code_n)
         rif_c = _compact_code(rif_n)
+        phone_c = _compact_code(phone_n)
         name_w = _words(name_n)
         contact_w = _words(contact_n)
+        addr_w = _words(addr_n)
 
         score = 0
         matched = 0
         exact_id = False
-        if compact_q and len(compact_q) >= 4 and (compact_q == code_c or compact_q == rif_c):
-            score += 50
-            exact_id = True
-            matched = len(tokens)
-        else:
+        if sf in ("all", "code", "rif") and compact_q and len(compact_q) >= 4:
+            if (sf in ("all", "code") and compact_q == code_c) or (sf in ("all", "rif") and compact_q == rif_c):
+                score += 50
+                exact_id = True
+                matched = len(tokens)
+
+        if not exact_id:
             for tok in tokens:
                 pts = 0
                 tc = _compact_code(tok)
-                if tc and len(tc) >= 4 and (tc == code_c or tc == rif_c or tc in rif_c or tc in code_c):
-                    pts += 30
-                    if tc == code_c or tc == rif_c:
+                if sf in ("all", "code") and tc and (tc == code_c or tc in code_c):
+                    pts += 30 if tc == code_c else 14
+                    if tc == code_c:
                         exact_id = True
-                pts += _word_match_score(tok, name_w, exact_pts=12, prefix_pts=7)
-                pts += _word_match_score(tok, contact_w, exact_pts=6, prefix_pts=3)
-                if tok in phone_n and len(tok) >= 4:
-                    pts += 10
+                if sf in ("all", "rif") and tc and (tc == rif_c or tc in rif_c):
+                    pts += 30 if tc == rif_c else 16
+                    if tc == rif_c:
+                        exact_id = True
+                if sf in ("all", "name"):
+                    pts += _word_match_score(tok, name_w, exact_pts=12, prefix_pts=7)
+                    if sf == "name" and tok in name_n and pts == 0:
+                        pts += 5
+                if sf == "all":
+                    pts += _word_match_score(tok, contact_w, exact_pts=6, prefix_pts=3)
+                if sf in ("all", "phone") and tc and len(tc) >= 3 and (tc in phone_c or tok in phone_n):
+                    pts += 12
+                if sf in ("all", "address"):
+                    pts += _word_match_score(tok, addr_w, exact_pts=8, prefix_pts=4)
+                    if sf == "address" and tok in addr_n and pts == 0:
+                        pts += 5
                 if pts > 0:
                     score += pts
                     matched += 1
@@ -883,7 +985,17 @@ def search_clients(query: str, only_credit: bool = False, limit: int = 50) -> li
                 score += 4
             scored.append((score, cl))
 
-    scored.sort(key=lambda x: (-x[0], -int(x[1]["has_credit"]), -x[1]["balance"], x[1]["name"]))
+    sb = (sort_by or "default").strip().lower()
+    if sb == "name":
+        scored.sort(key=lambda x: (x[1]["name"].upper(), -x[0]))
+    elif sb == "debt_date":
+        scored.sort(key=lambda x: (0 if x[1].get("balance_updated_at") else 1, x[1].get("balance_updated_at", "")), reverse=False)
+        scored.sort(key=lambda x: (0 if x[1].get("balance_updated_at") else 1, "" if not x[1].get("balance_updated_at") else x[1]["balance_updated_at"]))
+        scored.sort(key=lambda x: (x[1].get("balance_updated_at", ""), x[1]["balance"]), reverse=True)
+    elif sb == "limit":
+        scored.sort(key=lambda x: (-x[1]["credit_limit"], -x[0], x[1]["name"]))
+    else:
+        scored.sort(key=lambda x: (-x[0], -int(x[1]["has_credit"]), -x[1]["balance"], x[1]["name"]))
     return [cl for _, cl in scored[:limit]]
 
 
@@ -937,15 +1049,55 @@ def bulk_upsert_clients(records: list[dict[str, Any]], replace_all: bool = False
     return created, updated
 
 
+def create_client(data: dict[str, Any]) -> dict[str, Any]:
+    name = str(data.get("name") or "").strip()
+    if not name:
+        raise ValueError("El nombre del cliente es obligatorio.")
+    rif = str(data.get("rif") or "").strip().upper()
+    phone = str(data.get("phone") or "").strip()
+    address = str(data.get("address") or "").strip()
+    contact = str(data.get("contact") or "").strip()
+    has_credit = 1 if data.get("has_credit") else 0
+    credit_limit = max(0.0, float(data.get("credit_limit") or 0.0))
+    credit_days = max(0, int(data.get("credit_days") or 0))
+    notes = str(data.get("notes") or "").strip()
+
+    raw_code = str(data.get("code") or "").strip().upper()
+    if not raw_code and rif:
+        raw_code = re.sub(r"[^A-Z0-9]", "", rif)
+    if not raw_code:
+        raw_code = f"CLI-{uuid.uuid4().hex[:6].upper()}"
+
+    with _get_connection() as conn:
+        code = raw_code
+        if conn.execute("SELECT 1 FROM clients WHERE UPPER(code) = UPPER(?)", (code,)).fetchone():
+            code = f"{raw_code}-{uuid.uuid4().hex[:3].upper()}"
+        conn.execute(
+            """
+            INSERT INTO clients (
+                code, name, rif, phone, address, contact,
+                has_credit, credit_limit, credit_days, balance, status, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0.0, 'A', ?)
+            """,
+            (code, name, rif, phone, address, contact, has_credit, credit_limit, credit_days, notes),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM clients WHERE code = ?", (code,)).fetchone()
+        return _client_row_to_dict(row)
+
+
 def update_client(code: str, updates: dict[str, Any]) -> dict[str, Any] | None:
     allowed = {
         "name", "rif", "phone", "address", "contact",
-        "has_credit", "credit_limit", "credit_days", "balance", "status", "notes",
+        "has_credit", "credit_limit", "credit_days", "balance", "balance_updated_at", "status", "notes",
     }
     filtered: dict[str, Any] = {}
     for k, v in updates.items():
         if k in allowed and v is not None:
             filtered[k] = int(bool(v)) if k == "has_credit" else v
+    if "balance" in filtered and "balance_updated_at" not in filtered:
+        bal_val = float(filtered["balance"])
+        filtered["balance_updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M") if bal_val > 0 else ""
     if not filtered:
         return get_client_by_code(code)
 
@@ -959,4 +1111,174 @@ def update_client(code: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         if cur.rowcount == 0:
             return None
     return get_client_by_code(code)
+
+
+def _credit_note_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    raw_items = row["items_json"] if "items_json" in row.keys() else "[]"
+    try:
+        items = json.loads(raw_items or "[]")
+        if not isinstance(items, list):
+            items = []
+    except Exception:
+        items = []
+    return {
+        "id": int(row["id"]),
+        "client_code": str(row["client_code"]),
+        "note_type": str(row["note_type"]),
+        "amount": float(row["amount"]),
+        "description": str(row["description"]),
+        "invoice_ref": str(row["invoice_ref"]),
+        "items": items,
+        "created_by": str(row["created_by"]),
+        "created_at": str(row["created_at"]),
+    }
+
+
+def list_client_credit_notes(client_code: str, limit: int = 100) -> list[dict[str, Any]]:
+    with _get_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT * FROM client_credit_notes
+            WHERE UPPER(client_code) = UPPER(?)
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (client_code.strip(), limit),
+        ).fetchall()
+        return [_credit_note_row_to_dict(r) for r in rows]
+
+
+def add_client_credit_note(
+    client_code: str,
+    amount: float | None = None,
+    description: str = "",
+    invoice_ref: str = "",
+    note_type: str = "charge",
+    created_by: str = "pc",
+    items: list[dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Adds a charge note (with parts & custom prices) or payment to a client and updates their balance atomically."""
+    ntype = "payment" if str(note_type).strip().lower() == "payment" else "charge"
+    clean_items: list[dict[str, Any]] = []
+    if items:
+        for it in items:
+            qty = max(1, int(it.get("qty") or 1))
+            unit_price = round(float(it.get("unit_price") or 0.0), 2)
+            if unit_price <= 0:
+                raise ValueError("El precio de cada pieza debe ser mayor a 0.")
+            subtotal = round(qty * unit_price, 2)
+            clean_items.append(
+                {
+                    "sku": str(it.get("sku") or "").strip(),
+                    "name": str(it.get("name") or "").strip() or "Pieza",
+                    "qty": qty,
+                    "unit_price": unit_price,
+                    "subtotal": subtotal,
+                }
+            )
+
+    if clean_items:
+        amt = round(sum(it["subtotal"] for it in clean_items), 2)
+        auto_desc = "; ".join(
+            f"{it['qty']}x {it['name']} (${it['unit_price']:.2f} c/u)"
+            for it in clean_items
+        )
+        final_desc = f"{auto_desc} — {description.strip()}" if description.strip() else auto_desc
+    else:
+        if amount is None:
+            raise ValueError("Debes indicar las piezas o un monto mayor a 0.")
+        amt = round(float(amount), 2)
+        final_desc = description.strip()
+
+    if amt <= 0:
+        raise ValueError("El monto debe ser mayor a 0.")
+
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    items_json = json.dumps(clean_items, ensure_ascii=False)
+
+    with _get_connection() as conn:
+        client_row = conn.execute(
+            "SELECT * FROM clients WHERE UPPER(code) = UPPER(?)",
+            (client_code.strip(),),
+        ).fetchone()
+        if not client_row:
+            return None
+        real_code = str(client_row["code"])
+        cur_balance = float(client_row["balance"])
+        if ntype == "charge":
+            new_balance = round(cur_balance + amt, 2)
+        else:
+            new_balance = round(max(0.0, cur_balance - amt), 2)
+
+        cur = conn.execute(
+            """
+            INSERT INTO client_credit_notes (
+                client_code, note_type, amount, description, invoice_ref, items_json, created_by, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                real_code,
+                ntype,
+                amt,
+                final_desc,
+                invoice_ref.strip(),
+                items_json,
+                created_by.strip() or "pc",
+                now,
+            ),
+        )
+        conn.execute(
+            "UPDATE clients SET balance = ?, balance_updated_at = ? WHERE code = ?",
+            (new_balance, now if new_balance > 0 else "", real_code),
+        )
+        conn.commit()
+        note_row = conn.execute(
+            "SELECT * FROM client_credit_notes WHERE id = ?",
+            (cur.lastrowid,),
+        ).fetchone()
+        updated_client = conn.execute(
+            "SELECT * FROM clients WHERE code = ?",
+            (real_code,),
+        ).fetchone()
+        return {
+            "note": _credit_note_row_to_dict(note_row),
+            "client": _client_row_to_dict(updated_client),
+        }
+
+
+def delete_client_credit_note(note_id: int) -> dict[str, Any] | None:
+    """Deletes a credit note and reverses its effect on the client's balance."""
+    with _get_connection() as conn:
+        note_row = conn.execute(
+            "SELECT * FROM client_credit_notes WHERE id = ?",
+            (note_id,),
+        ).fetchone()
+        if not note_row:
+            return None
+        code = str(note_row["client_code"])
+        amt = float(note_row["amount"])
+        ntype = str(note_row["note_type"])
+        client_row = conn.execute(
+            "SELECT * FROM clients WHERE code = ?",
+            (code,),
+        ).fetchone()
+        conn.execute("DELETE FROM client_credit_notes WHERE id = ?", (note_id,))
+        if client_row:
+            cur_balance = float(client_row["balance"])
+            if ntype == "charge":
+                new_balance = round(max(0.0, cur_balance - amt), 2)
+            else:
+                new_balance = round(cur_balance + amt, 2)
+            latest = conn.execute(
+                "SELECT created_at FROM client_credit_notes WHERE UPPER(client_code) = UPPER(?) ORDER BY id DESC LIMIT 1",
+                (code,),
+            ).fetchone()
+            new_date = (str(latest["created_at"]) if latest else datetime.now().strftime("%Y-%m-%d %H:%M")) if new_balance > 0 else ""
+            conn.execute(
+                "UPDATE clients SET balance = ?, balance_updated_at = ? WHERE code = ?",
+                (new_balance, new_date, code),
+            )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM clients WHERE code = ?", (code,)).fetchone()
+        return _client_row_to_dict(updated) if updated else None
 

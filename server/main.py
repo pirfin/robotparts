@@ -90,13 +90,40 @@ class KnowledgeCreate(BaseModel):
     note: str = Field(..., min_length=3, max_length=1000)
 
 
+class ClientCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=200)
+    rif: str = Field(default="", max_length=60)
+    phone: str = Field(default="", max_length=80)
+    address: str = Field(default="", max_length=300)
+    has_credit: bool = False
+    credit_limit: float = Field(default=0.0, ge=0)
+    credit_days: int = Field(default=0, ge=0)
+    notes: str = Field(default="", max_length=500)
+
+
 class ClientUpdate(BaseModel):
     has_credit: bool | None = None
     credit_limit: float | None = Field(default=None, ge=0)
     credit_days: int | None = Field(default=None, ge=0)
     balance: float | None = Field(default=None, ge=0)
     phone: str | None = None
+    address: str | None = None
     notes: str | None = None
+
+
+class CreditNoteItemIn(BaseModel):
+    sku: str = Field(default="", max_length=80)
+    name: str = Field(..., min_length=1, max_length=250)
+    qty: int = Field(default=1, ge=1)
+    unit_price: float = Field(..., gt=0)
+
+
+class CreditNoteCreate(BaseModel):
+    amount: float | None = Field(default=None, gt=0)
+    description: str = Field(default="", max_length=500)
+    note_type: str = Field(default="charge", max_length=20)
+    created_by: str = Field(default="phone", max_length=40)
+    items: list[CreditNoteItemIn] | None = None
 
 
 @app.get("/health")
@@ -117,7 +144,7 @@ async def health() -> dict[str, Any]:
 @app.post("/chat")
 async def chat(req: ChatRequest) -> dict[str, Any]:
     matched_parts = database.search_parts(req.message, limit=3)
-    reply, mode, final_parts = await ai_employee.generate_employee_reply(
+    reply, mode, final_parts, final_clients = await ai_employee.generate_employee_reply(
         session_id=req.session_id,
         user_message=req.message,
         matched_parts=matched_parts,
@@ -125,6 +152,7 @@ async def chat(req: ChatRequest) -> dict[str, Any]:
     return {
         "reply": reply,
         "parts": final_parts,
+        "clients": final_clients,
         "ai_mode": mode,
     }
 
@@ -211,11 +239,29 @@ async def patch_part(sku: str, patch: PartUpdate) -> dict[str, Any]:
 async def get_clients(
     q: str | None = Query(default=None),
     credit_only: bool = Query(default=False),
+    debt_only: bool = Query(default=False),
+    credit_filter: str = Query(default="all"),
+    field: str = Query(default="all"),
+    sort: str = Query(default="default"),
 ) -> dict[str, Any]:
     items = (
-        database.search_clients(q, only_credit=credit_only, limit=100)
+        database.search_clients(
+            q,
+            only_credit=credit_only,
+            only_debt=debt_only,
+            credit_filter=credit_filter,
+            search_field=field,
+            sort_by=sort,
+            limit=100,
+        )
         if q
-        else database.list_clients(only_credit=credit_only, limit=500)
+        else database.list_clients(
+            only_credit=credit_only,
+            only_debt=debt_only,
+            credit_filter=credit_filter,
+            sort_by=sort,
+            limit=500,
+        )
     )
     return {
         "count": len(items),
@@ -225,7 +271,59 @@ async def get_clients(
     }
 
 
-@app.patch("/clients/{code}")
+@app.post("/clients", status_code=201)
+async def add_client(req: ClientCreate) -> dict[str, Any]:
+    try:
+        return database.create_client(req.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/clients/notes/{note_id}")
+async def delete_client_note(note_id: int) -> dict[str, Any]:
+    updated_client = database.delete_client_credit_note(note_id)
+    if not updated_client:
+        raise HTTPException(status_code=404, detail="No se encontró la nota.")
+    return {"deleted": True, "client": updated_client}
+
+
+@app.get("/clients/{code:path}/notes")
+async def get_client_notes(code: str) -> dict[str, Any]:
+    client = database.get_client_by_code(code)
+    if not client:
+        raise HTTPException(status_code=404, detail=f"No se encontró el cliente '{code}'.")
+    notes = database.list_client_credit_notes(client["code"])
+    return {"client": client, "notes": notes}
+
+
+@app.post("/clients/{code:path}/notes", status_code=201)
+async def create_client_note(code: str, req: CreditNoteCreate) -> dict[str, Any]:
+    client = database.get_client_by_code(code)
+    if not client:
+        raise HTTPException(status_code=404, detail=f"No se encontró el cliente '{code}'.")
+    ntype = "payment" if req.note_type.strip().lower() == "payment" else "charge"
+    if ntype == "charge" and not client["has_credit"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Este cliente no tiene crédito habilitado. Habilítale el crédito primero en RobotParts PC.",
+        )
+    try:
+        result = database.add_client_credit_note(
+            client_code=client["code"],
+            amount=req.amount,
+            description=req.description,
+            note_type=ntype,
+            created_by=req.created_by,
+            items=[it.model_dump() for it in req.items] if req.items else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not result:
+        raise HTTPException(status_code=404, detail=f"No se encontró el cliente '{code}'.")
+    return result
+
+
+@app.patch("/clients/{code:path}")
 async def patch_client(code: str, patch: ClientUpdate) -> dict[str, Any]:
     updated = database.update_client(code, patch.model_dump())
     if not updated:

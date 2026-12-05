@@ -378,11 +378,15 @@ def _format_client_line(c: dict[str, Any]) -> str:
     return f"{c['name']}{rif}{credit_txt}{phone}"
 
 
-def try_handle_client_query(user_message: str) -> str | None:
-    """Answers questions about Valery clients and who has credit with the store."""
+def try_handle_client_query(user_message: str) -> tuple[str, list[dict[str, Any]]] | None:
+    """Answers questions about Valery clients and who has credit with the store.
+    Returns (reply_text, client_cards) or None.
+    """
     norm = _strip_accents(user_message.strip())
     client_keywords = (
-        "cliente", "clientes", "credito", "creditos", "fiado", "debe ", "deuda", "saldo", "cuentas por cobrar",
+        "cliente", "clientes", "credito", "creditos", "fiado", "fiar", "fiarle",
+        "debe", "deuda", "deudas", "saldo", "cuentas por cobrar", "estado de cuenta",
+        "rif", "cedula", "telefono de", "direccion de", "contacto de", "notas de",
     )
     if not any(kw in norm for kw in client_keywords):
         return None
@@ -392,10 +396,11 @@ def try_handle_client_query(user_message: str) -> str | None:
     if total == 0:
         return (
             "Aún no hay clientes cargados desde Valery. Ve a la pestaña «Clientes y Crédito» en RobotParts PC "
-            "y pulsa «Importar clientes de Valery (.gdk)» para cargar todos los clientes y quiénes tienen crédito."
+            "para importarlos o crear un cliente nuevo.",
+            [],
         )
 
-    # Check if asking for the general list of clients with credit
+    # Check if asking for the general list of clients with credit or debt
     words = re.findall(r"[a-z0-9]+", norm)
     non_generic = [
         w for w in words
@@ -403,66 +408,97 @@ def try_handle_client_query(user_message: str) -> str | None:
             "que", "cual", "cuales", "quien", "quienes", "tienen", "tiene", "clientes", "cliente",
             "con", "sin", "credito", "creditos", "nosotros", "lista", "mostrar", "muestrame",
             "dime", "todos", "todas", "cuantos", "hay", "para", "los", "las", "del", "valery",
-            "tienen", "manejan", "aprobado", "autorizado", "activo", "activos",
+            "manejan", "aprobado", "autorizado", "activo", "activos", "deben", "debe", "deuda",
+            "deudas", "saldo", "pendiente", "fiado", "fiar", "notas", "estado", "cuenta",
         )
     ]
+    asks_debt_list = (
+        any(p in norm for p in ("quienes deben", "clientes con deuda", "clientes que deben", "cuentas por cobrar", "quien debe"))
+        and len(non_generic) == 0
+    )
+    if asks_debt_list:
+        debt_clients = database.list_clients(only_debt=True, limit=8)
+        if not debt_clients:
+            return "Actualmente no hay clientes con deuda pendiente.", []
+        return (
+            f"Aquí tienes los clientes con mayor deuda pendiente ({len(debt_clients)} mostrados):",
+            debt_clients,
+        )
+
     asks_credit_list = (
         any(p in norm for p in ("que clientes", "cuales clientes", "quienes tienen credito", "clientes con credito", "clientes a credito", "lista de clientes", "cuantos clientes", "tienen credito"))
         and len(non_generic) == 0
     )
     if asks_credit_list:
-        credit_clients = database.list_clients(only_credit=True, limit=15)
+        credit_clients = database.list_clients(only_credit=True, limit=8)
         if not credit_clients:
-            return f"Hay {total} clientes cargados de Valery, pero ninguno aparece marcado con crédito activo."
-        lines = [f"Tenemos {credit_total} clientes con crédito (de {total} clientes en Valery):"]
-        for c in credit_clients[:10]:
-            lines.append(f"• {_format_client_line(c)}")
-        if credit_total > 10:
-            lines.append(f"...y {credit_total - 10} más (puedes ver la lista completa en la pestaña Clientes y Crédito).")
-        return "\n".join(lines)
+            return f"Hay {total} clientes cargados, pero ninguno aparece marcado con crédito activo.", []
+        return (
+            f"Tenemos {credit_total} clientes con crédito (de {total} clientes en total). Aquí tienes los principales:",
+            credit_clients,
+        )
 
     # Specific client lookup
     only_credit = "con credito" in norm and "tiene credito" not in norm
     matches = database.search_clients(user_message, only_credit=only_credit, limit=5)
     if not matches:
         return (
-            f"No encontré ningún cliente con esa búsqueda entre los {total} clientes de Valery. "
-            "Prueba con el nombre del cliente, código o RIF."
+            f"No encontré ningún cliente con esa búsqueda entre los {total} clientes registrados. "
+            "Prueba con el nombre del cliente, código o cédula/RIF.",
+            [],
         )
     if len(matches) == 1:
-        return _format_client_line(matches[0])
-    lines = [f"Encontré {len(matches)} clientes en Valery:"]
-    for c in matches[:5]:
-        lines.append(f"• {_format_client_line(c)}")
-    return "\n".join(lines)
+        return _format_client_line(matches[0]), matches
+    return (
+        f"Encontré {len(matches)} clientes que coinciden con tu búsqueda:",
+        matches[:5],
+    )
 
 
 async def generate_employee_reply(
     session_id: str,
     user_message: str,
     matched_parts: list[dict[str, Any]],
-) -> tuple[str, str, list[dict[str, Any]]]:
-    """Return (reply_text, mode, parts_to_show)."""
+) -> tuple[str, str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return (reply_text, mode, parts_to_show, clients_to_show)."""
     # 1. Check if the user is teaching the AI or updating inventory via chat
     command_result = try_handle_training_command(user_message)
     if command_result is not None:
         reply_text, cmd_parts = command_result
-        return reply_text, "training", cmd_parts
+        return reply_text, "training", cmd_parts, []
 
     # 1b. Check if the user is asking about Valery clients or credit
-    client_reply = try_handle_client_query(user_message)
-    if client_reply is not None:
-        return client_reply, "valery", []
+    client_result = try_handle_client_query(user_message)
+    if client_result is not None:
+        client_reply, client_cards = client_result
+        return client_reply, "valery", [], client_cards
 
     # 2. If real Valery parts matched, answer with 100% exact Valery prices/stock + supplier cards
     if matched_parts:
         reply, cards = _build_valery_exact_reply(matched_parts, user_message=user_message)
-        return reply, "valery", cards
+        return reply, "valery", cards, []
 
-    # 3. If nothing matched and it's a part lookup (not a greeting/store rule question), check suppliers too
+    # 3. If no inventory parts matched (and not a greeting/store question), check clients & suppliers
     if not _is_greeting_or_store_question(user_message):
+        sup_matches = suppliers.search_suppliers(user_message, limit=5) if user_message else []
+        if sup_matches:
+            reply, cards = _build_valery_exact_reply([], user_message=user_message)
+            return reply, "valery", cards, []
+
+        # No inventory parts AND no supplier parts matched -> check if user is asking about a client by name/RIF!
+        client_matches = database.search_clients(user_message, limit=5)
+        if client_matches:
+            if len(client_matches) == 1:
+                return _format_client_line(client_matches[0]), "valery", [], client_matches
+            return (
+                f"Encontré {len(client_matches)} clientes que coinciden con «{user_message.strip()}»:",
+                "valery",
+                [],
+                client_matches,
+            )
+
         reply, cards = _build_valery_exact_reply([], user_message=user_message)
-        return reply, "valery", cards
+        return reply, "valery", cards, []
 
     # 4. Greetings & store policy questions -> Ollama using [MEMORIA DE LA TIENDA]
     history = _sessions[session_id]
@@ -476,8 +512,9 @@ async def generate_employee_reply(
     if not is_online:
         return (
             "¡Hola! Soy el asistente de RobotParts Pesados. Pregúntame por cualquier repuesto de camión "
-            "de tu inventario de Valery (código, nombre o marca como Mack, Iveco o Fuller).",
+            "de tu inventario, proveedores o cualquier cliente y su crédito.",
             "valery",
+            [],
             [],
         )
 
@@ -507,13 +544,13 @@ async def generate_employee_reply(
             reply = (data.get("message", {}).get("content") or "").strip()
             mode = "ollama" if reply else "valery"
             if not reply:
-                reply = "¡Hola! ¿Qué repuesto de camión buscas hoy en el inventario de Valery?"
+                reply = "¡Hola! ¿Qué repuesto de camión o cliente necesitas consultar hoy?"
     except Exception as exc:
         print(f"[Ollama fallback] {exc!r}")
-        reply = "¡Hola! ¿Qué repuesto de camión buscas hoy en el inventario de Valery?"
+        reply = "¡Hola! ¿Qué repuesto de camión o cliente necesitas consultar hoy?"
         mode = "valery"
 
     history.append({"role": "user", "content": user_message})
     history.append({"role": "assistant", "content": reply})
     _sessions[session_id] = history[-MAX_HISTORY_MESSAGES:]
-    return reply, mode, []
+    return reply, mode, [], []
