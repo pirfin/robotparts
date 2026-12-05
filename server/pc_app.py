@@ -564,7 +564,7 @@ class RobotPartsPCApp:
 
     def _build_clients_tab(self, parent: tk.Frame) -> None:
         # Row 1: Summary + Action buttons
-        top_bar = tk.Frame(parent, bg="#F4F6FA", padx=8, pady=(8, 4))
+        top_bar = tk.Frame(parent, bg="#F4F6FA", padx=8, pady=6)
         top_bar.pack(fill=tk.X)
 
         self.cli_summary_var = tk.StringVar(value="0 clientes · 0 con crédito")
