@@ -743,7 +743,7 @@ def bulk_upsert_parts(records: list[dict[str, Any]], replace_all: bool = False) 
                 brand = excluded.brand,
                 compatible_models = excluded.compatible_models,
                 price = excluded.price,
-                stock = excluded.stock,
+                stock = CASE WHEN TRIM(parts.counted_at) != '' THEN parts.stock ELSE excluded.stock END,
                 location = excluded.location,
                 description = excluded.description
             """,
@@ -1093,7 +1093,6 @@ def bulk_upsert_clients(records: list[dict[str, Any]], replace_all: bool = False
                 has_credit = excluded.has_credit,
                 credit_limit = excluded.credit_limit,
                 credit_days = excluded.credit_days,
-                balance = excluded.balance,
                 status = excluded.status,
                 notes = excluded.notes
             """,
