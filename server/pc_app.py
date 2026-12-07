@@ -87,6 +87,7 @@ class RobotPartsPCApp:
         self._sending_chat = False
 
         self._configure_styles()
+        self._install_context_menus()
         self._build_ui()
         self.refresh_inventory()
         self.refresh_clients()
@@ -111,6 +112,52 @@ class RobotPartsPCApp:
         style.configure("Treeview", rowheight=28, font=("Segoe UI", 10))
         style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"))
         style.configure("TNotebook.Tab", font=("Segoe UI", 10, "bold"), padding=(16, 8))
+
+    def _install_context_menus(self) -> None:
+        """Enables right-click Cut/Copy/Paste/Select All on all Entry, TEntry, TCombobox, and Text widgets."""
+        menu = tk.Menu(self.root, tearoff=0)
+
+        def show_menu(event: tk.Event) -> str:
+            widget = event.widget
+            try:
+                widget.focus_set()
+            except Exception:
+                pass
+            state = ""
+            try:
+                state = str(widget.cget("state"))
+            except Exception:
+                pass
+            is_editable = state not in ("disabled", "readonly")
+
+            menu.delete(0, tk.END)
+            if is_editable:
+                menu.add_command(label="Cortar", command=lambda w=widget: w.event_generate("<<Cut>>"))
+            menu.add_command(label="Copiar", command=lambda w=widget: w.event_generate("<<Copy>>"))
+            if is_editable:
+                menu.add_command(label="Pegar", command=lambda w=widget: w.event_generate("<<Paste>>"))
+            menu.add_separator()
+
+            def select_all(w: tk.Widget = widget) -> None:
+                try:
+                    if isinstance(w, tk.Text):
+                        w.tag_add(tk.SEL, "1.0", tk.END)
+                        w.mark_set(tk.INSERT, "1.0")
+                    else:
+                        w.selection_range(0, tk.END)
+                        w.icursor(tk.END)
+                except Exception:
+                    pass
+
+            menu.add_command(label="Seleccionar todo", command=select_all)
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+            return "break"
+
+        for cls in ("Entry", "TEntry", "TCombobox", "Text"):
+            self.root.bind_class(cls, "<Button-3>", show_menu)
 
     def _build_ui(self) -> None:
         # Top banner
