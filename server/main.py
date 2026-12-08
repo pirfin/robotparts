@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -206,18 +207,19 @@ async def add_part(part: PartCreate) -> dict[str, Any]:
     return database.create_part(part.model_dump())
 
 
-@app.post("/inventory/{sku}/stocktake")
+@app.post("/inventory/{sku:path}/stocktake")
 async def stocktake(sku: str, req: StocktakeRequest) -> dict[str, Any]:
     """Physical warehouse count sent from the phone: stock + shelf + shelf code + name on the shelf label."""
+    clean_sku = unquote(sku)
     updated = database.record_stocktake(
-        sku,
+        clean_sku,
         req.stock,
         shelf=req.shelf,
         shelf_code=req.shelf_code,
         shelf_name=req.shelf_name,
     )
     if not updated:
-        raise HTTPException(status_code=404, detail=f"No se encontró el código '{sku}'.")
+        raise HTTPException(status_code=404, detail=f"No se encontró el código '{clean_sku}'.")
     return updated
 
 
@@ -227,11 +229,12 @@ async def get_shelf(shelf: str) -> dict[str, Any]:
     return {"shelf": shelf, "count": len(items), "parts": items}
 
 
-@app.patch("/inventory/{sku}")
+@app.patch("/inventory/{sku:path}")
 async def patch_part(sku: str, patch: PartUpdate) -> dict[str, Any]:
-    updated = database.update_part(sku, patch.model_dump())
+    clean_sku = unquote(sku)
+    updated = database.update_part(clean_sku, patch.model_dump())
     if not updated:
-        raise HTTPException(status_code=404, detail=f"No se encontró el SKU '{sku}'.")
+        raise HTTPException(status_code=404, detail=f"No se encontró el SKU '{clean_sku}'.")
     return updated
 
 
