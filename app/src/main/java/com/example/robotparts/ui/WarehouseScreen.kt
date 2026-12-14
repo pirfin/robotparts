@@ -1,5 +1,7 @@
 package com.example.robotparts.ui
 
+import android.media.AudioManager
+import android.media.ToneGenerator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +61,14 @@ fun WarehouseScreen(
 ) {
     val scope = rememberCoroutineScope()
     val api = remember { RobotApiClient() }
+    val toneGenerator = remember {
+        runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 90) }.getOrNull()
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { toneGenerator?.release() }
+        }
+    }
 
     var shelf by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
@@ -65,8 +76,6 @@ fun WarehouseScreen(
     var shelfParts by remember { mutableStateOf<List<PartItem>?>(null) }
     var selected by remember { mutableStateOf<PartItem?>(null) }
     var countText by remember { mutableStateOf("") }
-    var shelfNameText by remember { mutableStateOf("") }
-    var shelfCodeText by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
@@ -98,8 +107,6 @@ fun WarehouseScreen(
     fun selectPart(p: PartItem) {
         selected = p
         countText = p.stock.toString()
-        shelfNameText = p.shelfName
-        shelfCodeText = p.shelfCode
         if (shelf.isBlank() && p.shelf.isNotBlank()) shelf = p.shelf
         message = null
     }
@@ -136,22 +143,24 @@ fun WarehouseScreen(
         }
         loading = true
         scope.launch {
+            var shouldReloadShelf = false
             api.saveStocktake(
                 baseUrl = serverUrl,
                 sku = part.sku,
                 stock = count,
                 shelf = shelfNumber.toString(),
-                shelfCode = shelfCodeText.trim(),
-                shelfName = shelfNameText.trim(),
+                shelfCode = part.shelfCode,
+                shelfName = part.shelfName,
             ).fold(
                 onSuccess = {
+                    runCatching { toneGenerator?.startTone(ToneGenerator.TONE_PROP_ACK, 180) }
                     savedCount += 1
                     message = "Guardado: ${it.name} · ${it.stock} piezas · Estantería ${it.shelf}"
                     messageIsError = false
                     selected = null
                     results = emptyList()
                     query = ""
-                    if (shelfParts != null) loadShelf()
+                    shouldReloadShelf = shelfParts != null
                 },
                 onFailure = {
                     message = "No se pudo guardar: ${it.localizedMessage ?: "sin respuesta"}"
@@ -159,6 +168,7 @@ fun WarehouseScreen(
                 },
             )
             loading = false
+            if (shouldReloadShelf) loadShelf()
         }
     }
 
@@ -230,8 +240,7 @@ fun WarehouseScreen(
                         )
                         list.take(30).forEach { p ->
                             Text(
-                                "• ${p.shelfName.ifBlank { p.name }} — ${p.stock} pz" +
-                                    if (p.shelfCode.isNotBlank()) " (${p.shelfCode})" else "",
+                                "• ${p.name} — ${p.stock} pz (${p.sku})",
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.clickable { selectPart(p) },
                             )
@@ -252,7 +261,7 @@ fun WarehouseScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Código Valery, código de estante o nombre") },
+                    label = { Text("Código Valery, alterno o nombre") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { search() }),
@@ -322,20 +331,6 @@ fun WarehouseScreen(
                     label = { Text("¿Cuántas piezas hay?") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = shelfNameText,
-                    onValueChange = { shelfNameText = it },
-                    label = { Text("¿Cómo se llama en el estante?") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = shelfCodeText,
-                    onValueChange = { shelfCodeText = it },
-                    label = { Text("Código del estante") },
-                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

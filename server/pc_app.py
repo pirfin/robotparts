@@ -430,7 +430,7 @@ class RobotPartsPCApp:
         table_frame = tk.Frame(parent, bg="white", padx=8, pady=8)
         table_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 8))
 
-        columns = ("sku", "name", "brand", "price", "stock", "shelf", "shelf_code", "shelf_name", "compatible")
+        columns = ("sku", "name", "brand", "price", "stock", "shelf", "compatible")
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings")
         self.tree.heading("sku", text="Código Valery")
         self.tree.heading("name", text="Repuesto")
@@ -438,19 +438,15 @@ class RobotPartsPCApp:
         self.tree.heading("price", text="Precio")
         self.tree.heading("stock", text="Stock")
         self.tree.heading("shelf", text="Estantería")
-        self.tree.heading("shelf_code", text="Código estante")
-        self.tree.heading("shelf_name", text="Nombre en estante")
         self.tree.heading("compatible", text="Modelo / Compatibilidad")
 
         self.tree.column("sku", width=120, anchor="w")
-        self.tree.column("name", width=230, anchor="w")
-        self.tree.column("brand", width=90, anchor="w")
-        self.tree.column("price", width=80, anchor="e")
-        self.tree.column("stock", width=55, anchor="center")
-        self.tree.column("shelf", width=80, anchor="center")
-        self.tree.column("shelf_code", width=110, anchor="w")
-        self.tree.column("shelf_name", width=150, anchor="w")
-        self.tree.column("compatible", width=200, anchor="w")
+        self.tree.column("name", width=310, anchor="w")
+        self.tree.column("brand", width=100, anchor="w")
+        self.tree.column("price", width=85, anchor="e")
+        self.tree.column("stock", width=65, anchor="center")
+        self.tree.column("shelf", width=90, anchor="center")
+        self.tree.column("compatible", width=230, anchor="w")
 
         vsb = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=vsb.set)
@@ -2075,8 +2071,6 @@ class RobotPartsPCApp:
                     f"${p['price']:.2f}",
                     p["stock"],
                     p.get("shelf", ""),
-                    p.get("shelf_code", ""),
-                    p.get("shelf_name", ""),
                     p["compatible_models"],
                 ),
             )
@@ -2144,6 +2138,19 @@ class RobotPartsPCApp:
         except Exception as exc:
             messagebox.showerror("Error", f"No se pudo abrir la configuración del Firewall: {exc}")
 
+    def _play_edit_sound(self) -> None:
+        def _beep() -> None:
+            try:
+                import winsound
+                winsound.Beep(880, 85)
+                winsound.Beep(1175, 130)
+            except Exception:
+                try:
+                    self.root.bell()
+                except Exception:
+                    pass
+        threading.Thread(target=_beep, daemon=True).start()
+
     def _open_edit_dialog(self) -> None:
         selected = self.tree.selection()
         if not selected:
@@ -2156,7 +2163,7 @@ class RobotPartsPCApp:
 
         dlg = tk.Toplevel(self.root)
         dlg.title(f"Editar {sku}")
-        dlg.geometry("430x390")
+        dlg.geometry("430x310")
         dlg.resizable(False, False)
         dlg.transient(self.root)
         dlg.grab_set()
@@ -2171,16 +2178,12 @@ class RobotPartsPCApp:
         stock_var = tk.StringVar(value=str(part["stock"]))
         oem_var = tk.StringVar(value=part.get("oem_ref", ""))
         shelf_var = tk.StringVar(value=part.get("shelf", ""))
-        shelf_code_var = tk.StringVar(value=part.get("shelf_code", ""))
-        shelf_name_var = tk.StringVar(value=part.get("shelf_name", ""))
 
         for label, var in [
             ("Precio ($):", price_var),
-            ("Stock disponible:", stock_var),
+            ("Cantidad / Stock:", stock_var),
             ("Códigos alternos:", oem_var),
             ("Estantería (1-27):", shelf_var),
-            ("Código de estante:", shelf_code_var),
-            ("Nombre en el estante:", shelf_name_var),
         ]:
             row = tk.Frame(frame)
             row.pack(fill=tk.X, pady=5)
@@ -2192,7 +2195,7 @@ class RobotPartsPCApp:
                 price = float(price_var.get().replace(",", "."))
                 stock = int(stock_var.get())
             except ValueError:
-                messagebox.showerror("Dato inválido", "Ingresa un precio y stock numéricos válidos.", parent=dlg)
+                messagebox.showerror("Dato inválido", "Ingresa un precio y cantidad numéricos válidos.", parent=dlg)
                 return
             database.update_part(
                 sku,
@@ -2201,10 +2204,9 @@ class RobotPartsPCApp:
                     "stock": stock,
                     "oem_ref": oem_var.get().strip(),
                     "shelf": shelf_var.get().strip(),
-                    "shelf_code": shelf_code_var.get().strip(),
-                    "shelf_name": shelf_name_var.get().strip(),
                 },
             )
+            self._play_edit_sound()
             self.refresh_inventory()
             dlg.destroy()
 
@@ -2239,10 +2241,8 @@ class RobotPartsPCApp:
             ("Marca:", "brand", ""),
             ("Camiones/modelos:", "compatible_models", ""),
             ("Precio ($):", "price", "0.00"),
-            ("Stock inicial:", "stock", "1"),
+            ("Cantidad / Stock:", "stock", "1"),
             ("Estantería (1-27):", "shelf", ""),
-            ("Código de estante:", "shelf_code", ""),
-            ("Nombre en el estante:", "shelf_name", ""),
         ]
         vars_map: dict[str, tk.StringVar] = {}
         for label, key, default in fields:
@@ -2286,10 +2286,9 @@ class RobotPartsPCApp:
                 sku,
                 {
                     "shelf": vars_map["shelf"].get().strip(),
-                    "shelf_code": vars_map["shelf_code"].get().strip(),
-                    "shelf_name": vars_map["shelf_name"].get().strip(),
                 },
             )
+            self._play_edit_sound()
             self.refresh_inventory()
             dlg.destroy()
 
