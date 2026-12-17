@@ -113,9 +113,181 @@ class RobotPartsPCApp:
         style.configure("Treeview.Heading", font=("Segoe UI", 10, "bold"))
         style.configure("TNotebook.Tab", font=("Segoe UI", 10, "bold"), padding=(16, 8))
 
+    @staticmethod
+    def _get_system_clipboard() -> str | None:
+        """Reads text directly from the Windows clipboard (CF_UNICODETEXT), bypassing Tcl/Tk's stale cache."""
+        if os.name != "nt":
+            return None
+        import ctypes
+        import time
+
+        CF_UNICODETEXT = 13
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_bool
+        user32.GetClipboardData.argtypes = [ctypes.c_uint]
+        user32.GetClipboardData.restype = ctypes.c_void_p
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = ctypes.c_bool
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = ctypes.c_bool
+
+        for _ in range(5):
+            if user32.OpenClipboard(None):
+                try:
+                    handle = user32.GetClipboardData(CF_UNICODETEXT)
+                    if not handle:
+                        return ""
+                    ptr = kernel32.GlobalLock(handle)
+                    if not ptr:
+                        return ""
+                    try:
+                        return ctypes.wstring_at(ptr)
+                    finally:
+                        kernel32.GlobalUnlock(handle)
+                finally:
+                    user32.CloseClipboard()
+            time.sleep(0.02)
+        return None
+
+    @staticmethod
+    def _set_system_clipboard(text: str) -> bool:
+        """Writes Unicode text directly to the Windows clipboard (CF_UNICODETEXT)."""
+        if os.name != "nt":
+            return False
+        import ctypes
+        import time
+
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_bool
+        user32.EmptyClipboard.argtypes = []
+        user32.EmptyClipboard.restype = ctypes.c_bool
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = ctypes.c_bool
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = ctypes.c_bool
+
+        data = (text + "\0").encode("utf-16-le")
+        for _ in range(5):
+            if user32.OpenClipboard(None):
+                try:
+                    user32.EmptyClipboard()
+                    hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+                    if not hmem:
+                        return False
+                    ptr = kernel32.GlobalLock(hmem)
+                    if not ptr:
+                        return False
+                    try:
+                        ctypes.memmove(ptr, data, len(data))
+                    finally:
+                        kernel32.GlobalUnlock(hmem)
+                    user32.SetClipboardData(CF_UNICODETEXT, hmem)
+                    return True
+                finally:
+                    user32.CloseClipboard()
+            time.sleep(0.02)
+        return False
+
     def _install_context_menus(self) -> None:
-        """Enables right-click Cut/Copy/Paste/Select All on all Entry, TEntry, TCombobox, and Text widgets."""
+        """Enables reliable Cut/Copy/Paste/Select All (right-click & Ctrl+C/X/V) using the real Windows clipboard."""
         menu = tk.Menu(self.root, tearoff=0)
+
+        def _is_editable(w: tk.Widget) -> bool:
+            try:
+                return str(w.cget("state")) not in ("disabled", "readonly")
+            except Exception:
+                return True
+
+        def do_copy(w: tk.Widget) -> str:
+            selected = ""
+            try:
+                if isinstance(w, tk.Text):
+                    if w.tag_ranges(tk.SEL):
+                        selected = w.get(tk.SEL_FIRST, tk.SEL_LAST)
+                else:
+                    if w.selection_present():
+                        selected = w.selection_get()
+            except Exception:
+                try:
+                    selected = w.selection_get()
+                except Exception:
+                    selected = ""
+            if selected:
+                if not self._set_system_clipboard(selected):
+                    try:
+                        self.root.clipboard_clear()
+                        self.root.clipboard_append(selected)
+                    except Exception:
+                        pass
+            return "break"
+
+        def do_paste(w: tk.Widget) -> str:
+            if not _is_editable(w):
+                return "break"
+            text = self._get_system_clipboard()
+            if text is None:
+                try:
+                    text = self.root.clipboard_get()
+                except Exception:
+                    text = ""
+            if not text:
+                return "break"
+            try:
+                if isinstance(w, tk.Text):
+                    if w.tag_ranges(tk.SEL):
+                        w.delete(tk.SEL_FIRST, tk.SEL_LAST)
+                    w.insert(tk.INSERT, text)
+                else:
+                    clean = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+                    try:
+                        if w.selection_present():
+                            w.delete(tk.SEL_FIRST, tk.SEL_LAST)
+                    except Exception:
+                        pass
+                    w.insert(tk.INSERT, clean)
+            except Exception:
+                pass
+            return "break"
+
+        def do_cut(w: tk.Widget) -> str:
+            do_copy(w)
+            if not _is_editable(w):
+                return "break"
+            try:
+                if isinstance(w, tk.Text):
+                    if w.tag_ranges(tk.SEL):
+                        w.delete(tk.SEL_FIRST, tk.SEL_LAST)
+                elif w.selection_present():
+                    w.delete(tk.SEL_FIRST, tk.SEL_LAST)
+            except Exception:
+                pass
+            return "break"
+
+        def select_all(w: tk.Widget) -> str:
+            try:
+                if isinstance(w, tk.Text):
+                    w.tag_add(tk.SEL, "1.0", tk.END)
+                    w.mark_set(tk.INSERT, "1.0")
+                else:
+                    w.selection_range(0, tk.END)
+                    w.icursor(tk.END)
+            except Exception:
+                pass
+            return "break"
 
         def show_menu(event: tk.Event) -> str:
             widget = event.widget
@@ -123,33 +295,16 @@ class RobotPartsPCApp:
                 widget.focus_set()
             except Exception:
                 pass
-            state = ""
-            try:
-                state = str(widget.cget("state"))
-            except Exception:
-                pass
-            is_editable = state not in ("disabled", "readonly")
+            editable = _is_editable(widget)
 
             menu.delete(0, tk.END)
-            if is_editable:
-                menu.add_command(label="Cortar", command=lambda w=widget: w.event_generate("<<Cut>>"))
-            menu.add_command(label="Copiar", command=lambda w=widget: w.event_generate("<<Copy>>"))
-            if is_editable:
-                menu.add_command(label="Pegar", command=lambda w=widget: w.event_generate("<<Paste>>"))
+            if editable:
+                menu.add_command(label="Cortar", command=lambda w=widget: do_cut(w))
+            menu.add_command(label="Copiar", command=lambda w=widget: do_copy(w))
+            if editable:
+                menu.add_command(label="Pegar", command=lambda w=widget: do_paste(w))
             menu.add_separator()
-
-            def select_all(w: tk.Widget = widget) -> None:
-                try:
-                    if isinstance(w, tk.Text):
-                        w.tag_add(tk.SEL, "1.0", tk.END)
-                        w.mark_set(tk.INSERT, "1.0")
-                    else:
-                        w.selection_range(0, tk.END)
-                        w.icursor(tk.END)
-                except Exception:
-                    pass
-
-            menu.add_command(label="Seleccionar todo", command=select_all)
+            menu.add_command(label="Seleccionar todo", command=lambda w=widget: select_all(w))
             try:
                 menu.tk_popup(event.x_root, event.y_root)
             finally:
@@ -158,6 +313,13 @@ class RobotPartsPCApp:
 
         for cls in ("Entry", "TEntry", "TCombobox", "Text"):
             self.root.bind_class(cls, "<Button-3>", show_menu)
+            self.root.bind_class(cls, "<Control-v>", lambda e: do_paste(e.widget))
+            self.root.bind_class(cls, "<Control-V>", lambda e: do_paste(e.widget))
+            self.root.bind_class(cls, "<Shift-Insert>", lambda e: do_paste(e.widget))
+            self.root.bind_class(cls, "<Control-c>", lambda e: do_copy(e.widget))
+            self.root.bind_class(cls, "<Control-C>", lambda e: do_copy(e.widget))
+            self.root.bind_class(cls, "<Control-x>", lambda e: do_cut(e.widget))
+            self.root.bind_class(cls, "<Control-X>", lambda e: do_cut(e.widget))
 
     def _build_ui(self) -> None:
         # Top banner
